@@ -5,7 +5,7 @@ This application leverages the power of NIMA, built on top of **MobileNet**, to 
 Users can upload single images or a batch of images through this FastAPI service and receive aesthetic quality scores in return. 
 The scores are based on a 10-point scale, where the more aesthetically pleasing the image is, the higher the score will be.
 
-[![Live Preview](./static/assets/imgs/preview.png)](https://iab-aestheticintelligence.onrender.com)
+[![Live Preview](./static/assets/imgs/preview.png)](https://iabnormal.com/aesthetic/)
 
 ---
 
