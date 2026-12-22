@@ -1,0 +1,9 @@
+.git
+.github
+**/__pycache__
+*.pyc
+.venv
+venv
+static/assets/imgs/preview.png
+utils/check_dataset.py
+utils/data_loader.py

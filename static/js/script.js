@@ -1,141 +1,495 @@
-const dropZone = document.getElementById('drop-zone');
-const fileInput = document.getElementById('file-input');
-const resultContainer = document.getElementById('result-container');
-const rateLimitMessage = document.getElementById('rate-limit-message');
-const spinner = document.getElementById('spinner'); // Get the spinner element
-let rateLimitEndTime = 0;
-const rateLimitInterval = 69000; // 69 seconds
-const maxFileSize = 6969 * 1024 * 1024; // 69 MB
+(() => {
+    "use strict";
 
-// Event listeners for DnD
-dropZone.addEventListener('click', () => {
-    if (!dropZone.classList.contains('disabled')) {
-        fileInput.click();
-    }
-});
-dropZone.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!dropZone.classList.contains('disabled')) {
-        dropZone.style.backgroundColor = '#333';
-    }
-});
-dropZone.addEventListener('dragleave', () => {
-    dropZone.style.backgroundColor = '#1e1e1e';
-});
-dropZone.addEventListener('drop', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    dropZone.style.backgroundColor = '#1e1e1e';
-    if (!dropZone.classList.contains('disabled')) {
-        handleFiles(event.dataTransfer.files);
-    }
-});
+    // ---------- Config (server values replace these defaults) ----------
+    const cfg = { max_files: 10, max_file_mb: 10, cooldown_seconds: 15, accept_threshold: 5 };
 
-// file handlers
-fileInput.addEventListener('change', () => {
-    if (!dropZone.classList.contains('disabled')) {
-        handleFiles(fileInput.files);
-    }
-});
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-async function handleFiles(files) {
-    const currentTime = Date.now();
-    if (currentTime < rateLimitEndTime) {
-        const remainingTime = Math.ceil((rateLimitEndTime - currentTime) / 1000);
-        rateLimitMessage.textContent = `Please wait ${remainingTime} seconds before uploading again.`;
-        return;
-    }
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const canHover = matchMedia("(hover: hover)").matches;
+    const touch = matchMedia("(pointer: coarse)").matches;
 
-    // Check file size before proceeding
-    const oversizedFiles = Array.from(files).filter(file => file.size > maxFileSize);
-    if (oversizedFiles.length > 0) {
-        rateLimitMessage.textContent = `File size exceeds the 2MB limit: ${oversizedFiles.map(f => f.name).join(', ')}.`;
-        return; // Stop execution here if file is oversized
+    const portal = $("#drop-zone");
+    const input = $("#file-input");
+    const statusEl = $("#status");
+    const titleEl = $("#portal-title");
+    const subEl = $("#portal-sub");
+    const metaEl = $("#portal-meta");
+    const resultsEl = $("#results");
+    const grid = $("#grid");
+    const summaryEl = $("#summary");
+
+    const PHRASES = ["Reading the light", "Weighing composition", "Tracing colour harmony", "Finding the subject", "Polling the crowd"];
+
+    const HINT = touch ? "Tap to choose from your gallery" : "or click to browse &middot; paste with <kbd>Ctrl</kbd>+<kbd>V</kbd>";
+    subEl.innerHTML = HINT;
+    if (touch) titleEl.textContent = "Add your photos";
+
+    let items = [];           // { id, name, url, order, state: pending|done|error, result, error, el }
+    let nextId = 0;
+    let busy = false;
+    let cooldownUntil = 0;
+    let cooldownTimer = null;
+    let filter = "all";
+    let sortBy = "score";
+
+    // ---------- Server config ----------
+    fetch("config").then((r) => (r.ok ? r.json() : null)).then((c) => {
+        if (!c) return;
+        Object.assign(cfg, c);
+        $$("[data-cfg]").forEach((el) => { if (cfg[el.dataset.cfg] != null) el.textContent = cfg[el.dataset.cfg]; });
+        metaEl.innerHTML = `Up to ${cfg.max_files} images &middot; ${cfg.max_file_mb} MB each &middot; JPEG, PNG, WebP, GIF`;
+    }).catch(() => {});
+
+    // ---------- Status ----------
+    function setStatus(msg, isError = false) {
+        statusEl.textContent = msg || "";
+        statusEl.classList.toggle("error", !!isError);
     }
 
-    rateLimitMessage.textContent = ''; // Clear message only if files are valid
-    spinner.style.display = 'block'; // Show spinner when upload starts
+    // ---------- Score helpers ----------
+    function scoreColor(s) {
+        // rose below 4, through gold at 5, to jade at 6.5+
+        let h, sat, l;
+        if (s <= 4) { h = 9; sat = 70; l = 70; }
+        else if (s <= 5) { const t = s - 4; h = 9 + 28 * t; sat = 70; l = 70 - 5 * t; }
+        else if (s <= 6.5) { const t = (s - 5) / 1.5; h = 37 + 109 * t; sat = 69 - 23 * t; l = 65 + 5 * t; }
+        else { h = 146; sat = 46; l = 70; }
+        return `hsl(${h.toFixed(0)} ${sat.toFixed(0)}% ${l.toFixed(0)}%)`;
+    }
+    function consensus(std) {
+        if (std < 1.5) return "Raters would broadly agree.";
+        if (std < 1.7) return "Opinion would be somewhat split.";
+        return "Divisive: raters would disagree.";
+    }
+    function describe(s) {
+        if (s >= 7) return "Exceptional. Very few images reach this.";
+        if (s >= 6) return "Striking. This frame holds the eye.";
+        if (s >= 5) return "Pleasing and deliberate. A keeper.";
+        if (s >= 4) return "An everyday snapshot. Fine, but forgettable.";
+        return "Struggles. Check focus, exposure and subject.";
+    }
+    const RING_C = 2 * Math.PI * 30;
 
-    dropZone.classList.add('disabled');
-    fileInput.disabled = true;
+    function countUp(el, to, ms = 1200) {
+        if (reduceMotion) { el.textContent = to.toFixed(2); return; }
+        const t0 = performance.now();
+        const step = (t) => {
+            const k = Math.min(1, (t - t0) / ms);
+            const e = 1 - Math.pow(1 - k, 4);
+            el.textContent = (to * e).toFixed(2);
+            if (k < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+    }
 
-    const formData = new FormData();
-    Array.from(files).forEach(file => formData.append('files', file));
+    function distHTML(dist) {
+        const max = Math.max(...dist);
+        const peak = dist.indexOf(max);
+        const bars = dist.map((p, i) => `<span data-h="${((p / max) * 100).toFixed(1)}"${i === peak ? ' class="peak"' : ""} title="${i + 1}: ${(p * 100).toFixed(1)}%"></span>`).join("");
+        return `<div class="dist" aria-hidden="true">${bars}</div><div class="dist-axis" aria-hidden="true"><span>1</span><span>5</span><span>10</span></div>`;
+    }
+    function growBars(root) {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            $$(".dist span", root).forEach((b) => { b.style.height = b.dataset.h + "%"; });
+        }));
+    }
 
-    try {
-        const response = await fetch('/curate/', {
-            method: 'POST',
-            body: formData
+    // ---------- Cards ----------
+    function cardShell(item) {
+        const el = document.createElement("article");
+        el.className = "card pending";
+        el.dataset.id = item.id;
+        el.innerHTML = `
+            <div class="card-media"><div class="frame"><img src="${item.url}" alt="" loading="lazy" /></div></div>
+            <div class="card-body">
+                <div class="card-name"></div>
+                <div class="card-line"><span class="shimmer">${PHRASES[item.id % PHRASES.length]}&hellip;</span></div>
+            </div>`;
+        $(".card-name", el).textContent = item.name;
+        $("img", el).alt = item.name;
+        return el;
+    }
+
+    function fillCard(item) {
+        const el = item.el;
+        el.classList.remove("pending");
+        if (item.state === "error") {
+            el.className = "card error";
+            el.innerHTML = `
+                <div class="card-media"><div class="frame"><img src="${item.url}" alt="" /></div><span class="verdict">Not scored</span></div>
+                <div class="card-body"><div class="card-name"></div><div class="card-error"></div></div>`;
+            $(".card-name", el).textContent = item.name;
+            $(".card-error", el).textContent = item.error;
+            $("img", el).alt = item.name;
+            $("img", el).onerror = function () { this.remove(); };
+            return;
+        }
+        const r = item.result;
+        const color = scoreColor(r.mean_score);
+        const keep = r.status === "accepted";
+        el.className = `card ${r.status}`;
+        el.style.setProperty("--score-color", color);
+        el.tabIndex = 0;
+        el.setAttribute("role", "button");
+        el.setAttribute("aria-label", `${item.name}: score ${r.mean_score.toFixed(2)}, ${keep ? "keeper" : "skip"}. Open details.`);
+        el.innerHTML = `
+            <div class="card-media">
+                <div class="frame"><img src="${item.url}" alt="" /></div>
+                <span class="verdict">${keep ? "Keeper" : "Skip"}</span>
+                <span class="rank" hidden></span>
+                <div class="ring" aria-hidden="true">
+                    <div class="ring-bg"></div>
+                    <svg viewBox="0 0 72 72"><circle class="track" cx="36" cy="36" r="30"/><circle class="fill" cx="36" cy="36" r="30"/></svg>
+                    <div class="ring-val">0.00</div>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="card-name"></div>
+                <div class="card-line">&plusmn; ${r.std_score.toFixed(2)} &middot; ${esc(consensus(r.std_score))}</div>
+                ${distHTML(r.distribution)}
+            </div>`;
+        $(".card-name", el).textContent = item.name;
+        $("img", el).alt = item.name;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            $(".ring .fill", el).style.strokeDashoffset = RING_C * (1 - (r.mean_score - 1) / 9);
+        }));
+        countUp($(".ring-val", el), r.mean_score);
+        growBars(el);
+    }
+
+    function scored() { return items.filter((i) => i.state === "done"); }
+
+    function arrange() {
+        const ordered = [...items].sort((a, b) => {
+            if (sortBy === "order") return a.order - b.order;
+            const sa = a.state === "done" ? a.result.mean_score : a.state === "pending" ? 99 : -1;
+            const sb = b.state === "done" ? b.result.mean_score : b.state === "pending" ? 99 : -1;
+            return sb - sa || a.order - b.order;
         });
-        const result = await response.json();
-        displayResults(result);
-        rateLimitEndTime = Date.now() + rateLimitInterval;
-        updateRateLimitMessage();
-    } catch (error) {
-        console.error('Error:', error);
-    } finally {
-        spinner.style.display = 'none'; // Hide spinner once upload completes
-        setTimeout(() => {
-            dropZone.classList.remove('disabled');
-            fileInput.disabled = false;
-            // Clear the rate limit message when the time is up
-            rateLimitMessage.textContent = '';
-        }, rateLimitInterval);
+        // rank badges for the top three
+        const ranked = scored().sort((a, b) => b.result.mean_score - a.result.mean_score);
+        ranked.forEach((it, idx) => {
+            const badge = $(".rank", it.el);
+            if (!badge) return;
+            badge.hidden = !(idx < 3 && ranked.length > 1);
+            badge.textContent = `#${idx + 1}`;
+        });
+        ordered.forEach((it) => {
+            grid.appendChild(it.el);
+            const hide = filter !== "all" && !(it.state === "done" && it.result.status === filter);
+            it.el.classList.toggle("hide", hide);
+        });
     }
-}
 
-function updateRateLimitMessage() {
-    const remainingTime = Math.ceil((rateLimitEndTime - Date.now()) / 1000);
-    if (remainingTime > 1) {
-        rateLimitMessage.textContent = `Please wait ${remainingTime} seconds before uploading again.`;
-    } else {
-        rateLimitMessage.textContent = ''; // Clear message when time is up
+    function renderSummary() {
+        const s = scored();
+        if (!s.length) { summaryEl.innerHTML = ""; return; }
+        const avg = s.reduce((t, i) => t + i.result.mean_score, 0) / s.length;
+        const keepers = s.filter((i) => i.result.status === "accepted").length;
+        const best = s.reduce((a, b) => (b.result.mean_score > a.result.mean_score ? b : a));
+        summaryEl.innerHTML = `
+            <div class="stat"><b>${s.length}</b><span>Scored</span></div>
+            <div class="stat"><b>${avg.toFixed(2)}</b><span>Average</span></div>
+            <div class="stat"><b>${keepers}<small style="font-size:.6em;color:var(--muted)"> / ${s.length}</small></b><span>Keepers</span></div>
+            <div class="stat best"><b></b><span>Top pick &middot; ${best.result.mean_score.toFixed(2)}</span></div>`;
+        $(".stat.best b", summaryEl).textContent = best.name;
     }
-}
 
-setInterval(updateRateLimitMessage, 1000);
+    // ---------- Upload ----------
+    function isImage(f) {
+        return (f.type && f.type.startsWith("image/")) || /\.(jpe?g|png|webp|gif|bmp|tiff?)$/i.test(f.name);
+    }
 
-function displayResults(results) {
-    resultContainer.innerHTML = '';
-    results.forEach(result => {
-        const item = document.createElement('div');
-        item.className = `result-item ${result.status}`;
-        item.innerHTML = `
-            <img class="lazyload" src="https://via.placeholder.com/150x75.png?text=Loading" data-src="${result.url}" alt="${result.filename}" />
-            <p>${result.filename}</p>
-            <p>Score: ${result.mean_score.toFixed(2)}</p>
-            <p class="${result.status}">${result.status}</p>
-        `;
-        resultContainer.appendChild(item);
+    function inCooldown() { return Date.now() < cooldownUntil; }
+
+    function startCooldown(seconds) {
+        cooldownUntil = Date.now() + seconds * 1000;
+        portal.classList.add("cooldown");
+        clearInterval(cooldownTimer);
+        const tick = () => {
+            const left = Math.ceil((cooldownUntil - Date.now()) / 1000);
+            if (left <= 0) {
+                clearInterval(cooldownTimer);
+                portal.classList.remove("cooldown");
+                titleEl.textContent = items.length ? (touch ? "Add more photos" : "Drop more images") : (touch ? "Add your photos" : "Drop images here");
+                subEl.innerHTML = HINT;
+                return;
+            }
+            titleEl.textContent = `Next batch in ${left}s`;
+            subEl.textContent = "Taking a breath between batches";
+        };
+        tick();
+        cooldownTimer = setInterval(tick, 250);
+    }
+
+    function blocked() {
+        if (busy) { setStatus("Still scoring the last batch…"); return true; }
+        if (inCooldown()) {
+            setStatus(`One batch every ${cfg.cooldown_seconds} seconds. Try again in ${Math.ceil((cooldownUntil - Date.now()) / 1000)}s.`, true);
+            return true;
+        }
+        return false;
+    }
+
+    async function handleFiles(fileList) {
+        if (blocked()) return;
+        let files = Array.from(fileList || []);
+        if (!files.length) return;
+
+        const notes = [];
+        const heic = files.filter((f) => /\.(heic|heif)$/i.test(f.name) || /hei[cf]/.test(f.type));
+        if (heic.length) notes.push(`HEIC isn't supported, so export ${heic.length === 1 ? "it" : "them"} as JPEG (${heic.length} skipped)`);
+        files = files.filter((f) => !heic.includes(f));
+        const nonImg = files.filter((f) => !isImage(f));
+        if (nonImg.length) notes.push(`${nonImg.length} non-image file${nonImg.length > 1 ? "s" : ""} skipped`);
+        files = files.filter(isImage);
+        const big = files.filter((f) => f.size > cfg.max_file_mb * 1024 * 1024);
+        if (big.length) notes.push(`${big.length} over ${cfg.max_file_mb} MB skipped`);
+        files = files.filter((f) => !big.includes(f));
+        if (files.length > cfg.max_files) {
+            notes.push(`only the first ${cfg.max_files} were taken`);
+            files = files.slice(0, cfg.max_files);
+        }
+        if (!files.length) { setStatus(capital(notes.join("; ")) + ".", true); return; }
+
+        busy = true;
+        portal.classList.add("busy");
+        titleEl.textContent = `Scoring ${files.length} image${files.length > 1 ? "s" : ""}…`;
+        setStatus(notes.length ? capital(notes.join("; ")) + "." : "");
+
+        const batch = files.map((f) => {
+            const item = { id: nextId++, name: f.name || "pasted image", url: URL.createObjectURL(f), order: nextId, state: "pending" };
+            item.el = cardShell(item);
+            items.push(item);
+            return item;
+        });
+        resultsEl.hidden = false;
+        arrange();
+        if (batch[0]) requestAnimationFrame(() => resultsEl.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" }));
+
+        const form = new FormData();
+        files.forEach((f, i) => form.append("files", f, batch[i].name));
+
+        let cooldown = cfg.cooldown_seconds;
+        try {
+            const res = await fetch("curate/", { method: "POST", body: form });
+            let data = null;
+            try { data = await res.json(); } catch (_) { /* non-JSON error page */ }
+            if (res.status === 429) {
+                cooldown = parseInt(res.headers.get("Retry-After") || cfg.cooldown_seconds, 10);
+                batch.forEach((it) => { it.el.remove(); URL.revokeObjectURL(it.url); });
+                items = items.filter((it) => !batch.includes(it));
+                setStatus((data && data.detail) || "Too many requests. Please wait a moment.", true);
+            } else if (!res.ok || !Array.isArray(data)) {
+                const msg = (data && data.detail) || (res.status === 413 ? "That batch is too large." : "The server couldn't score these. Please try again.");
+                batch.forEach((it) => { it.state = "error"; it.error = msg; fillCard(it); });
+                setStatus(msg, true);
+            } else {
+                batch.forEach((it, i) => {
+                    const r = data[i];
+                    if (r && r.status !== "error" && typeof r.mean_score === "number") { it.state = "done"; it.result = r; }
+                    else { it.state = "error"; it.error = (r && r.error) || "Couldn't score this image."; }
+                    fillCard(it);
+                });
+                const ok = batch.filter((b) => b.state === "done").length;
+                if (!notes.length) setStatus(ok ? `${ok} image${ok > 1 ? "s" : ""} scored. ${touch ? "Tap" : "Click"} any card for the full breakdown.` : "");
+            }
+        } catch (err) {
+            batch.forEach((it) => { it.state = "error"; it.error = "Network error. Check your connection."; fillCard(it); });
+            setStatus("Couldn't reach the server. Check your connection and try again.", true);
+        } finally {
+            busy = false;
+            portal.classList.remove("busy");
+            if (!items.length) resultsEl.hidden = true;
+            arrange();
+            renderSummary();
+            startCooldown(cooldown);
+        }
+    }
+
+    const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+    // ---------- Input wiring ----------
+    portal.addEventListener("click", (e) => {
+        if (blocked()) e.preventDefault();
+    });
+    portal.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); portal.click(); }
+    });
+    input.addEventListener("change", () => { handleFiles(input.files); input.value = ""; });
+
+    // Drop anywhere on the page
+    let dragDepth = 0;
+    const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    window.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; dragDepth++; portal.classList.add("dragover"); });
+    window.addEventListener("dragleave", (e) => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; portal.classList.remove("dragover"); } });
+    window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener("drop", (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth = 0;
+        portal.classList.remove("dragover");
+        handleFiles(e.dataTransfer.files);
     });
 
-    // Initialize lazy loading for the newly added images
-    lazyLoadImages();
-}
+    // Paste from clipboard
+    window.addEventListener("paste", (e) => {
+        const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter(isImage);
+        if (files.length) { e.preventDefault(); handleFiles(files); }
+    });
 
-function lazyLoadImages() {
-    let lazyImages = [].slice.call(document.querySelectorAll("img.lazyload"));
+    // Filters, sort, clear
+    $$("[data-filter]").forEach((b) => b.addEventListener("click", () => {
+        filter = b.dataset.filter;
+        $$("[data-filter]").forEach((x) => x.classList.toggle("active", x === b));
+        arrange();
+    }));
+    $$("[data-sort]").forEach((b) => b.addEventListener("click", () => {
+        sortBy = b.dataset.sort;
+        $$("[data-sort]").forEach((x) => x.classList.toggle("active", x === b));
+        arrange();
+    }));
+    $("#clear-btn").addEventListener("click", () => {
+        if (busy) return;
+        items.forEach((it) => { URL.revokeObjectURL(it.url); it.el.remove(); });
+        items = [];
+        renderSummary();
+        resultsEl.hidden = true;
+        setStatus("");
+        if (!inCooldown()) titleEl.textContent = touch ? "Add your photos" : "Drop images here";
+        document.getElementById("studio").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
+    });
 
-    if ("IntersectionObserver" in window) {
-        let lazyImageObserver = new IntersectionObserver(function (entries, observer) {
-            entries.forEach(function (entry) {
-                if (entry.isIntersecting) {
-                    let lazyImage = entry.target;
-                    lazyImage.src = lazyImage.dataset.src;
-                    lazyImage.classList.remove("lazyload");
-                    lazyImageObserver.unobserve(lazyImage);
-                }
-            });
-        });
-
-        lazyImages.forEach(function (lazyImage) {
-            lazyImageObserver.observe(lazyImage);
-        });
-    } else {
-        // Fallback for browsers without IntersectionObserver support
-        lazyImages.forEach(function (lazyImage) {
-            lazyImage.src = lazyImage.dataset.src;
-        });
+    // ---------- Lightbox ----------
+    const lb = $("#lightbox");
+    function openLightbox(item) {
+        const r = item.result;
+        $("#lb-img").src = item.url;
+        $("#lb-img").alt = item.name;
+        const info = $("#lb-info");
+        info.style.setProperty("--score-color", scoreColor(r.mean_score));
+        const keep = r.status === "accepted";
+        info.innerHTML = `
+            <h3 id="lb-name"></h3>
+            <div class="lb-score"><span class="lb-num">0.00</span> <small>/ 10</small></div>
+            <span class="verdict" style="--tone:${keep ? "var(--good)" : "var(--bad)"}">${keep ? "Keeper" : "Skip"}</span>
+            <p style="margin-top:18px;color:var(--ink)">${esc(describe(r.mean_score))}</p>
+            ${distHTML(r.distribution)}
+            <p>Predicted share of votes for each score. Spread &plusmn; ${r.std_score.toFixed(2)}: ${esc(consensus(r.std_score).toLowerCase())}</p>
+            <p>Most likely vote: <b style="color:var(--ink)">${r.distribution.indexOf(Math.max(...r.distribution)) + 1}</b> &middot; keeper line: ${Number(cfg.accept_threshold).toFixed(1)}</p>`;
+        $("#lb-name", info).textContent = item.name;
+        lb.showModal();
+        countUp($(".lb-num", info), r.mean_score, 900);
+        growBars(info);
     }
-}
+    grid.addEventListener("click", (e) => {
+        const card = e.target.closest(".card");
+        const item = card && items.find((i) => String(i.id) === card.dataset.id);
+        if (item && item.state === "done") openLightbox(item);
+    });
+    grid.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("card")) { e.preventDefault(); e.target.click(); }
+    });
+    $("#lb-close").addEventListener("click", () => lb.close());
+    lb.addEventListener("click", (e) => { if (e.target === lb) lb.close(); });
+
+    // ---------- Immersion ----------
+    // Spotlight follows the pointer
+    if (canHover && !reduceMotion) {
+        let raf = 0, mx = 0, my = 0;
+        window.addEventListener("pointermove", (e) => {
+            mx = e.clientX; my = e.clientY;
+            if (!raf) raf = requestAnimationFrame(() => {
+                document.documentElement.style.setProperty("--mx", mx + "px");
+                document.documentElement.style.setProperty("--my", my + "px");
+                raf = 0;
+            });
+        }, { passive: true });
+
+        // Gentle 3D tilt on cards
+        grid.addEventListener("pointermove", (e) => {
+            const card = e.target.closest(".card:not(.pending):not(.error)");
+            if (!card) return;
+            const r = card.getBoundingClientRect();
+            const x = (e.clientX - r.left) / r.width - 0.5;
+            const y = (e.clientY - r.top) / r.height - 0.5;
+            card.style.setProperty("--ry", (x * 7).toFixed(2) + "deg");
+            card.style.setProperty("--rx", (-y * 7).toFixed(2) + "deg");
+        });
+        grid.addEventListener("pointerout", (e) => {
+            const card = e.target.closest(".card");
+            if (card && !card.contains(e.relatedTarget)) { card.style.removeProperty("--rx"); card.style.removeProperty("--ry"); }
+        });
+
+        // Glow that follows the pointer inside step cards
+        $$(".step").forEach((s) => s.addEventListener("pointermove", (e) => {
+            const r = s.getBoundingClientRect();
+            s.style.setProperty("--px", e.clientX - r.left + "px");
+            s.style.setProperty("--py", e.clientY - r.top + "px");
+        }));
+    }
+
+    // Nav: solid on scroll, active section highlight
+    const nav = $("#nav");
+    const onScroll = () => nav.classList.toggle("scrolled", window.scrollY > 24);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    const links = $$(".nav-links a");
+    const spy = new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+            if (en.isIntersecting) links.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + en.target.id));
+        });
+    }, { rootMargin: "-45% 0px -50% 0px" });
+    ["studio", "how", "scale", "faq"].forEach((id) => { const s = document.getElementById(id); if (s) spy.observe(s); });
+
+    // Reveal on scroll
+    const revealer = new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+            if (!en.isIntersecting) return;
+            const el = en.target;
+            const siblings = $$("[data-reveal]", el.parentElement);
+            el.style.transitionDelay = Math.min(siblings.indexOf(el), 6) * 70 + "ms";
+            el.classList.add("in");
+            revealer.unobserve(el);
+        });
+    }, { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
+    $$("[data-reveal]").forEach((el) => revealer.observe(el));
+
+    // ---------- FAQ: smooth open/close + structured data ----------
+    $$(".faq details").forEach((d) => {
+        const summary = $("summary", d);
+        const answer = $(".answer", d);
+        summary.addEventListener("click", (e) => {
+            if (reduceMotion || !answer.animate) return;
+            e.preventDefault();
+            const opts = { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+            if (!d.open) {
+                d.open = true;
+                const h = answer.scrollHeight;
+                answer.animate([{ height: "0px", opacity: 0 }, { height: h + "px", opacity: 1 }], opts);
+            } else {
+                const anim = answer.animate([{ height: answer.offsetHeight + "px", opacity: 1 }, { height: "0px", opacity: 0 }], opts);
+                anim.onfinish = () => { d.open = false; };
+            }
+        });
+    });
+
+    const ld = {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        mainEntity: $$(".faq details").map((d) => ({
+            "@type": "Question",
+            name: $("summary", d).textContent.trim(),
+            acceptedAnswer: { "@type": "Answer", text: $(".answer", d).textContent.replace(/\s+/g, " ").trim() },
+        })),
+    };
+    const s = document.createElement("script");
+    s.type = "application/ld+json";
+    s.textContent = JSON.stringify(ld);
+    document.head.appendChild(s);
+})();

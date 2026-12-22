@@ -1,225 +1,171 @@
-from fastapi import FastAPI, File, UploadFile, HTTPException, Request
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel
-from typing import List
-import os
-import numpy as np
-from PIL import Image
-import time
-import threading
+"""Aesthetic Intelligence: NIMA (MobileNet) aesthetic scoring served by FastAPI.
+
+Images are decoded and scored in memory and never written to disk.
+"""
+
+import io
 import logging
-from collections import defaultdict
-from tensorflow.keras import applications as apps
-from tensorflow.keras.preprocessing import image as keras_image
-from keras.applications.mobilenet import preprocess_input
-from keras.models import Model
-from keras.layers import Dense, Dropout
-from utils.score_utils import mean_score, std_score
-import aiofiles
-from fastapi.middleware.cors import CORSMiddleware
+import os
+import threading
+import time
+from contextlib import asynccontextmanager
+from typing import List
+
+import numpy as np
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageOps, UnidentifiedImageError
 
-# Configure logging
-logging.basicConfig(level=logging.INFO, 
-                    format='%(asctime)s - %(levelname)s - %(message)s')
+from utils.score_utils import mean_score, std_score
 
-logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logger = logging.getLogger("aesthetic")
 
-app = FastAPI()
+# Settings (overridable through the environment)
+MAX_FILES = int(os.getenv("MAX_FILES", "10"))
+MAX_FILE_MB = float(os.getenv("MAX_FILE_MB", "10"))
+COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS", "15"))
+ACCEPT_THRESHOLD = float(os.getenv("ACCEPT_THRESHOLD", "5.0"))
+WEIGHTS_PATH = os.getenv("WEIGHTS_PATH", "weights/mobilenet_weights.h5")
 
-logger.info("Initializing FastAPI...")
+MAX_FILE_BYTES = int(MAX_FILE_MB * 1024 * 1024)
+INPUT_SIZE = 224
+Image.MAX_IMAGE_PIXELS = 60_000_000  # refuse decompression bombs
 
-# Middleware setup for CORS and GZIP compression
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+_model = None
+_model_lock = threading.Lock()   # one prediction at a time: the server is small
+_last_upload: dict = {}
+_last_upload_lock = threading.Lock()
 
+
+def load_model():
+    """Build MobileNet + NIMA head and load the trained weights."""
+    global _model
+    if _model is None:
+        # Imported here so the module loads fast and TensorFlow is only pulled in once.
+        from tensorflow.keras import applications as apps
+        from tensorflow.keras.layers import Dense, Dropout
+        from tensorflow.keras.models import Model
+
+        logger.info("Loading NIMA model...")
+        base = apps.MobileNet(input_shape=(None, None, 3), alpha=1, include_top=False,
+                              pooling="avg", weights=None)
+        x = Dropout(0.75)(base.output)
+        x = Dense(10, activation="softmax")(x)
+        model = Model(base.input, x)
+        model.load_weights(WEIGHTS_PATH)
+        model.predict(np.zeros((1, INPUT_SIZE, INPUT_SIZE, 3), dtype=np.float32), verbose=0)
+        _model = model
+        logger.info("NIMA model ready")
+    return _model
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    load_model()
+    yield
+
+
+app = FastAPI(title="Aesthetic Intelligence", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
-
-# Mount the static directory for serving files
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-class ImageResult(BaseModel):
-    filename: str
-    mean_score: float
-    status: str
-    url: str
 
-RATE_LIMIT_SECONDS = 15
-UPLOAD_FOLDER = "static/uploads"
-last_upload_time = defaultdict(lambda: 0)
+def prepare(data: bytes) -> np.ndarray:
+    """Decode image bytes into a MobileNet-ready array (224x224, scaled to [-1, 1])."""
+    img = Image.open(io.BytesIO(data))
+    img.draft("RGB", (INPUT_SIZE * 2, INPUT_SIZE * 2))  # cheap JPEG downscale while decoding
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    img = img.resize((INPUT_SIZE, INPUT_SIZE), Image.BILINEAR)
+    arr = np.asarray(img, dtype=np.float32)
+    return arr / 127.5 - 1.0
 
-nima_model = None
 
-def load_nima_model_lazy():
-    """Lazy-load the NIMA model only when needed."""
-    global nima_model
-    try:
-        if nima_model is None:
-            logger.info("Loading NIMA model...")
-            base_model = apps.MobileNet(input_shape=(None, None, 3), alpha=1, include_top=False, pooling='avg', weights=None)
-            x = Dropout(0.75)(base_model.output)
-            x = Dense(10, activation='softmax')(x)
-            model = Model(base_model.input, x)
-            model.load_weights('weights/mobilenet_weights.h5')
-            nima_model = model
-        return nima_model
-    except Exception as e:
-        logger.error(f"Failed to load NIMA model: {e}")
-        raise HTTPException(status_code=500, detail="Model loading failed.")
+def client_ip(request: Request) -> str:
+    # uvicorn runs with --proxy-headers, so this is the visitor's IP behind Caddy.
+    return request.client.host if request.client else "unknown"
 
-def clear_upload_folder():
-    """Function to clear the uploads folder."""
-    try:
-        logger.info("Clearing upload folder")
-        if os.path.exists(UPLOAD_FOLDER):
-            for filename in os.listdir(UPLOAD_FOLDER):
-                file_path = os.path.join(UPLOAD_FOLDER, filename)
-                if os.path.isfile(file_path):
-                    os.remove(file_path)
-                    logger.info(f"Deleted: {file_path}")
-        logger.info("Folder cleared")
-    except Exception as e:
-        logger.error(f"Error clearing folder: {e}")
 
-def folder_cleanup_periodically(interval: int):
-    """Background task to periodically clear the folder."""
-    while True:
-        time.sleep(interval)
-        clear_upload_folder()
+def check_cooldown(ip: str):
+    now = time.time()
+    with _last_upload_lock:
+        # Forget visitors whose cooldown is long over, so the dict stays small.
+        if len(_last_upload) > 5000:
+            for k in [k for k, t in _last_upload.items() if now - t > COOLDOWN_SECONDS]:
+                del _last_upload[k]
+        wait = COOLDOWN_SECONDS - (now - _last_upload.get(ip, 0))
+        if wait > 0:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Please wait {int(wait) + 1} seconds before scoring more images.",
+                headers={"Retry-After": str(int(wait) + 1)},
+            )
+        _last_upload[ip] = now
 
-# Start background thread for periodic cleanup
-cleanup_thread = threading.Thread(target=folder_cleanup_periodically, args=(60 * 60,))
-cleanup_thread.daemon = True
-cleanup_thread.start()
 
-@app.middleware("http")
-async def log_requests(request: Request, call_next):
-    """Middleware to log each request."""
-    try:
-        response = await call_next(request)
-        return response
-    except Exception as e:
-        logger.error(f"Error during request processing: {e}")
-        return JSONResponse(status_code=500, content={"error": "Internal server error"})
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse("static/index.html", headers={"Cache-Control": "no-cache"})
 
-@app.get("/static/{filename}")
-async def get_static_file(filename: str):
-    """Serve static files like images."""
-    try:
-        file_path = os.path.join("static", filename)
-        if os.path.exists(file_path):
-            headers = {"Cache-Control": "public, max-age=3600"}
-            return HTMLResponse(content=open(file_path, "rb").read(), media_type="image/jpeg", headers=headers)
-        return JSONResponse(content={"error": "File not found"}, status_code=404)
-    except Exception as e:
-        logger.error(f"Error serving static file: {e}")
-        return JSONResponse(content={"error": "Failed to retrieve file"}, status_code=500)
 
-@app.get("/", response_class=HTMLResponse)
-async def read_index():
-    """Serve the index.html file."""
-    try:
-        index_file_path = os.path.join("static", "index.html")
-        if os.path.exists(index_file_path):
-            with open(index_file_path, "r") as f:
-                return HTMLResponse(content=f.read())
-        return JSONResponse(content={"error": "Index file not found"}, status_code=404)
-    except Exception as e:
-        logger.error(f"Error serving index file: {e}")
-        return JSONResponse(content={"error": "Failed to load index page"}, status_code=500)
+@app.get("/health", include_in_schema=False)
+def health():
+    return {"status": "ok", "model_loaded": _model is not None}
 
-@app.get("/about", response_class=HTMLResponse)
-async def read_index():
-    """Serve the index.html file."""
-    try:
-        about_file_path = os.path.join("static", "about.html")
-        if os.path.exists(about_file_path):
-            with open(about_file_path, "r") as f:
-                return HTMLResponse(content=f.read())
-        return JSONResponse(content={"error": "About file not found"}, status_code=404)
-    except Exception as e:
-        logger.error(f"Error serving index file: {e}")
-        return JSONResponse(content={"error": "Failed to load index page"}, status_code=500)
 
-def preprocess_image(img_path: str, target_size=(224, 224)):
-    """Helper function to preprocess images for the NIMA MobileNet model."""
-    try:
-        img = keras_image.load_img(img_path, target_size=target_size)
-        img_array = keras_image.img_to_array(img)
-        img_array = np.expand_dims(img_array, axis=0)
-        return preprocess_input(img_array)
-    except Exception as e:
-        logger.error(f"Failed to preprocess image {img_path}: {e}")
-        raise HTTPException(status_code=500, detail="Image preprocessing failed.")
+@app.get("/config", include_in_schema=False)
+def config():
+    return {
+        "max_files": MAX_FILES,
+        "max_file_mb": MAX_FILE_MB,
+        "cooldown_seconds": COOLDOWN_SECONDS,
+        "accept_threshold": ACCEPT_THRESHOLD,
+    }
 
-def get_nima_score(img_path: str):
-    """Get NIMA score for a given image."""
-    try:
-        model = load_nima_model_lazy()
-        img = preprocess_image(img_path)
-        scores = model.predict(img, batch_size=1, verbose=0)[0]
-        mean = mean_score(scores)
-        std = std_score(scores)
-        return mean
-    except Exception as e:
-        logger.error(f"Error calculating NIMA score: {e}")
-        raise HTTPException(status_code=500, detail="NIMA score calculation failed.")
-
-def delete_file_after_delay(file_path: str, delay: int = 60):
-    """Delete a file after a specified delay."""
-    try:
-        time.sleep(delay)
-        if os.path.exists(file_path):
-            os.remove(file_path)
-            logger.info(f"Deleted after serving: {file_path}")
-    except Exception as e:
-        logger.error(f"Error deleting file {file_path}: {e}")
 
 @app.post("/curate/")
-async def curate_images(request: Request, files: List[UploadFile] = File(...)):
-    client_ip = request.client.host
-    current_time = time.time()
+def curate_images(request: Request, files: List[UploadFile] = File(...)):
+    if len(files) > MAX_FILES:
+        raise HTTPException(status_code=400, detail=f"Up to {MAX_FILES} images at a time, please.")
 
-    # Check rate limit
-    if current_time - last_upload_time[client_ip] < RATE_LIMIT_SECONDS:
-        raise HTTPException(status_code=429, detail="Rate limit exceeded. Please wait before uploading again.")
-    
-    last_upload_time[client_ip] = current_time
-    results = []
+    check_cooldown(client_ip(request))
 
-    if not os.path.exists(UPLOAD_FOLDER):
-        os.makedirs(UPLOAD_FOLDER)
+    results, batch, slots = [], [], []
+    for f in files:
+        name = os.path.basename(f.filename or "image")[:200]
+        entry = {"filename": name, "status": "error", "mean_score": None,
+                 "std_score": None, "distribution": None, "error": None}
+        data = f.file.read(MAX_FILE_BYTES + 1)
+        if len(data) > MAX_FILE_BYTES:
+            entry["error"] = f"Larger than {MAX_FILE_MB:g} MB."
+        else:
+            try:
+                batch.append(prepare(data))
+                slots.append(len(results))
+            except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+                entry["error"] = "Not an image we can read."
+        results.append(entry)
 
-    for file in files:
-        try:
-            file_location = os.path.join(UPLOAD_FOLDER, file.filename)
-            
-            # Asynchronously save the uploaded file
-            async with aiofiles.open(file_location, "wb") as f:
-                await f.write(await file.read())
+    if batch:
+        model = load_model()
+        with _model_lock:
+            preds = model.predict(np.stack(batch), batch_size=len(batch), verbose=0)
+        for i, p in zip(slots, preds):
+            mean = float(mean_score(p))
+            results[i].update(
+                status="accepted" if mean >= ACCEPT_THRESHOLD else "rejected",
+                mean_score=round(mean, 3),
+                std_score=round(float(std_score(p)), 3),
+                distribution=[round(float(v), 4) for v in p],
+            )
 
-            # Get score for the image using NIMA model
-            score = get_nima_score(file_location)
-            status = "accepted" if score > 5.01 else "rejected"
-
-            results.append({
-                "filename": file.filename,
-                "mean_score": score,
-                "status": status,
-                "url": f"/static/uploads/{file.filename}"
-            })
-
-            # Start a background thread to delete the file
-            threading.Thread(target=delete_file_after_delay, args=(file_location, 60)).start()
-
-        except Exception as e:
-            logger.error(f"Error processing file {file.filename}: {e}")
-            raise HTTPException(status_code=500, detail=f"Error processing file {file.filename}")
-
+    logger.info("Scored %d of %d files", len(batch), len(files))
     return results
+
+
+@app.exception_handler(Exception)
+async def unhandled(_request: Request, exc: Exception):
+    logger.exception("Unhandled error: %s", exc)
+    return JSONResponse(status_code=500, content={"detail": "Something went wrong. Please try again."})

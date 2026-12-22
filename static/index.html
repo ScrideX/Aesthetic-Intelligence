@@ -1,48 +1,230 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Aesthetic Intelligence</title>
-    <link rel="stylesheet" href="/static/css/style.css" />
-    <!-- Favicons -->
-    <link rel="apple-touch-icon" sizes="192x192" href="/static/favicon_io/android-chrome-512x512.png" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon_io/favicon-32x32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon_io/favicon-16x16.png" />
-    <!-- Fonts -->
+    <script>document.documentElement.classList.add("js")</script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Aesthetic Intelligence · See your photos the way a trained eye does</title>
+    <meta name="description" content="Drop in your photos and get an instant aesthetic score from 1 to 10, predicted by a neural network trained on hundreds of thousands of photographer ratings. Free, private, nothing stored." />
+    <meta name="theme-color" content="#07070a" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Aesthetic Intelligence" />
+    <meta property="og:description" content="Instant aesthetic scores for your photos, from a neural network trained on photographer ratings." />
+    <meta property="og:image" content="static/assets/imgs/logo.png" />
+
+    <link rel="icon" type="image/png" sizes="32x32" href="static/favicon_io/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="static/favicon_io/favicon-16x16.png" />
+    <link rel="apple-touch-icon" href="static/favicon_io/apple-touch-icon.png" />
+    <link rel="manifest" href="static/favicon_io/site.webmanifest" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&display=swap"
-        rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="static/css/style.css" />
 </head>
 
 <body>
-    <nav class="navbar">
-        <a href="/">
-            <img src="/static/assets/imgs/logo.png" alt="Aesthetic Intelligence" />
+    <!-- Ambient background -->
+    <div class="ambient" aria-hidden="true">
+        <div class="orb orb-gold"></div>
+        <div class="orb orb-silver"></div>
+        <div class="orb orb-ember"></div>
+        <div class="spotlight"></div>
+        <div class="grain"></div>
+    </div>
+
+    <a class="skip" href="#studio">Skip to the scorer</a>
+
+    <header class="nav" id="nav">
+        <a class="brand" href="#top" aria-label="Aesthetic Intelligence, back to top">
+            <img src="static/favicon_io/android-chrome-192x192.png" alt="" width="34" height="34" />
+            <span>Aesthetic <em>Intelligence</em></span>
         </a>
-        <div class="nav-links">
-            <a href="/">Home</a>
-            <a href="about">About</a>
-        </div>
-    </nav>    
+        <nav class="nav-links" aria-label="Sections">
+            <a href="#studio">Studio</a>
+            <a href="#how">How it works</a>
+            <a href="#scale">The scale</a>
+            <a href="#faq">FAQ</a>
+        </nav>
+    </header>
 
-    <main>
-        <h1>Intelligent Image Assessment with Aesthetic Intelligence</h1>
-        <div class="drop-zone" id="drop-zone">
-            Drop images here or click to select files
-        </div>
-        <input type="file" id="file-input" multiple placeholder="Drop images here or click to select files" />
-        <p id="rate-limit-message" class="rate-limit"></p>
+    <main id="top">
+        <!-- Hero + scorer -->
+        <section class="hero" id="studio">
+            <div class="hero-copy">
+                <p class="eyebrow" data-reveal>Neural Image Assessment</p>
+                <h1 data-reveal>See your photos<br />the way a <em>trained eye</em> does.</h1>
+                <p class="lead" data-reveal>
+                    Drop in a shot, or a whole shoot. A neural network that learned taste from
+                    hundreds of thousands of photographer ratings tells you which frames are keepers.
+                </p>
+            </div>
 
-        <!-- Spinner will be hidden by default -->
-        <div id="spinner" class="spinner" style="display: none"></div>
+            <div class="portal-wrap" data-reveal>
+                <label class="portal" id="drop-zone" for="file-input" tabindex="0">
+                    <span class="portal-ring" aria-hidden="true"></span>
+                    <span class="portal-inner">
+                        <svg class="aperture" viewBox="0 0 64 64" aria-hidden="true">
+                            <circle cx="32" cy="32" r="29" />
+                            <path d="M32 3 L45 27 M61 32 L37 45 M32 61 L19 37 M3 32 L27 19 M52.5 11.5 L42 37 M52.5 52.5 L27 42 M11.5 52.5 L22 27 M11.5 11.5 L37 22" />
+                        </svg>
+                        <span class="portal-title" id="portal-title">Drop images here</span>
+                        <span class="portal-sub" id="portal-sub">or click to browse &middot; paste with <kbd>Ctrl</kbd>+<kbd>V</kbd></span>
+                        <span class="portal-meta" id="portal-meta">Up to 10 images &middot; 10 MB each &middot; JPEG, PNG, WebP, GIF</span>
+                    </span>
+                </label>
+                <input type="file" id="file-input" accept="image/*" multiple hidden />
+                <p class="status" id="status" role="status" aria-live="polite"></p>
+            </div>
+        </section>
 
-        <div id="result-container" class="result-container"></div>
+        <!-- Results -->
+        <section class="results" id="results" hidden aria-labelledby="results-title">
+            <div class="results-head">
+                <h2 id="results-title">Your contact sheet</h2>
+                <div class="summary" id="summary"></div>
+            </div>
+            <div class="toolbar">
+                <div class="chips" role="group" aria-label="Filter">
+                    <button class="chip active" data-filter="all">All</button>
+                    <button class="chip" data-filter="accepted">Keepers</button>
+                    <button class="chip" data-filter="rejected">Skips</button>
+                </div>
+                <div class="chips" role="group" aria-label="Sort">
+                    <button class="chip active" data-sort="score">Best first</button>
+                    <button class="chip" data-sort="order">Upload order</button>
+                    <button class="chip ghost" id="clear-btn">Clear</button>
+                </div>
+            </div>
+            <div class="grid" id="grid"></div>
+        </section>
+
+        <!-- How it works -->
+        <section class="section" id="how" aria-labelledby="how-title">
+            <p class="eyebrow" data-reveal>How it works</p>
+            <h2 id="how-title" data-reveal>Three looks, one verdict.</h2>
+            <div class="steps">
+                <article class="step" data-reveal>
+                    <span class="step-no">01</span>
+                    <h3>It looks</h3>
+                    <p>Your image is squeezed to 224&nbsp;&times;&nbsp;224 pixels and read by MobileNet, a compact vision network that picks up light, colour, texture, edges and layout.</p>
+                </article>
+                <article class="step" data-reveal>
+                    <span class="step-no">02</span>
+                    <h3>It weighs</h3>
+                    <p>A head trained on the AVA dataset, about 250,000 photos each rated by around 200 photographers, predicts how a crowd of raters would vote from 1 to 10.</p>
+                </article>
+                <article class="step" data-reveal>
+                    <span class="step-no">03</span>
+                    <h3>It decides</h3>
+                    <p>The average of those predicted votes is your score, and how widely they spread shows how divided the crowd would be. 5 or more makes a keeper.</p>
+                </article>
+            </div>
+        </section>
+
+        <!-- Scale -->
+        <section class="section" id="scale" aria-labelledby="scale-title">
+            <p class="eyebrow" data-reveal>Reading the score</p>
+            <h2 id="scale-title" data-reveal>A tough, honest critic.</h2>
+            <p class="section-lead" data-reveal>
+                The model scores like a crowd, not a fan. Crowds rarely agree on extremes, so nearly every
+                image lands between 4 and 7. Half a point is a real difference.
+            </p>
+            <div class="scale" data-reveal>
+                <div class="scale-bar" aria-hidden="true"><span class="scale-threshold" title="Keeper line: 5.0"></span></div>
+                <div class="scale-ticks" aria-hidden="true">
+                    <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span>
+                </div>
+                <dl class="bands">
+                    <div><dt>Below 4</dt><dd>Rare. Usually blur, murky exposure or no clear subject.</dd></div>
+                    <div><dt>4 to 5</dt><dd>An everyday snapshot. Nothing wrong, nothing that holds the eye.</dd></div>
+                    <div><dt>5 to 6</dt><dd>Deliberate and pleasing. Light, framing and subject work together.</dd></div>
+                    <div><dt>6 to 7</dt><dd>Striking. The kind of frame people stop scrolling for.</dd></div>
+                    <div><dt>Above 7</dt><dd>Exceptional and very rare, even for professionals.</dd></div>
+                </dl>
+            </div>
+        </section>
+
+        <!-- FAQ -->
+        <section class="section" id="faq" aria-labelledby="faq-title">
+            <p class="eyebrow" data-reveal>FAQ</p>
+            <h2 id="faq-title" data-reveal>Questions, answered.</h2>
+            <div class="faq" id="faq-list">
+                <details data-reveal>
+                    <summary>What is Aesthetic Intelligence?</summary>
+                    <div class="answer"><p>A free tool that scores how visually appealing an image is. It runs NIMA (Neural Image Assessment), a deep learning model that predicts how a large group of photographers would rate your photo, and it gives you the result in a second or two.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>What does the score actually mean?</summary>
+                    <div class="answer"><p>The model predicts the share of raters who would give each score from 1 to 10. Your score is the average of that prediction. Because crowds rarely agree on extremes, most real photos land between 4 and 7: about 5 is typical, 6 is strong, and above 7 is exceptional.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>How is a keeper decided?</summary>
+                    <div class="answer"><p>Any image that scores 5.0 or more is marked a <strong>keeper</strong>, and anything below is a <strong>skip</strong>. It's meant as a quick first pass through a shoot, for example to pick the best of ten similar frames. The final call is yours.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>What does the &plusmn; number and the little bar chart show?</summary>
+                    <div class="answer"><p>The bars show how the predicted votes spread across 1 to 10. The &plusmn; value is the width of that spread. A small spread means raters would mostly agree. A large one means the image divides opinion, which is common for bold, unconventional or high-contrast shots.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>What is the model looking at?</summary>
+                    <div class="answer">
+                        <p>It wasn't given rules. It learned from examples which visual patterns people tend to rate highly, and those patterns line up with what photographers talk about:</p>
+                        <ul>
+                            <li><strong>Light and exposure:</strong> mood, contrast and tonal range.</li>
+                            <li><strong>Colour:</strong> harmony, saturation and how colours balance.</li>
+                            <li><strong>Composition:</strong> where the subject sits, balance and negative space.</li>
+                            <li><strong>Subject separation:</strong> focus, depth of field and a clear point of interest.</li>
+                        </ul>
+                    </div>
+                </details>
+                <details data-reveal>
+                    <summary>Why did a photo I love score low?</summary>
+                    <div class="answer"><p>The model knows nothing about meaning, memories or who is in the picture. It judges only what it sees. It was trained on photography-community ratings, so screenshots, memes, images that are mostly text, and casual phone snaps tend to score lower than carefully made photographs. Taste varies too: treat the score as a second opinion, not a verdict.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>Does resolution or megapixels change the score?</summary>
+                    <div class="answer"><p>Hardly. Every image is resized to 224 &times; 224 pixels before scoring, so a 50-megapixel file earns no extra points and fine noise mostly disappears. Very wide or tall images are squeezed into a square, so a panorama can score differently from a crop of the same scene.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>Which files can I upload?</summary>
+                    <div class="answer"><p>Still images: JPEG, PNG, WebP, BMP, TIFF and GIF (the first frame is scored). Videos aren't supported. iPhone HEIC photos need converting to JPEG first. Most phones do this automatically when you share or export a photo.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>Are there any limits?</summary>
+                    <div class="answer"><p>Up to <span data-cfg="max_files">10</span> images per batch, <span data-cfg="max_file_mb">10</span> MB each, and one batch every <span data-cfg="cooldown_seconds">15</span> seconds. The limits keep the service fast and free for everyone.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>Are my images stored or shared?</summary>
+                    <div class="answer"><p>No. Your images are read into memory, scored and thrown away within the same request. They are never written to disk, kept or used for training. The previews you see come from your own browser, not from the server.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>Can I use it on my phone?</summary>
+                    <div class="answer"><p>Yes. The page works in any modern mobile browser, and you can pick photos straight from your gallery. For one-tap access, use your browser's <strong>Add to Home Screen</strong> option.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>How do I get in touch?</summary>
+                    <div class="answer"><p>For questions, feedback, bug reports or ideas, email <a href="mailto:whois@iabnormal.com">whois@iabnormal.com</a>.</p></div>
+                </details>
+            </div>
+        </section>
     </main>
 
-    <script src="/static/js/script.js" defer></script>
-</body>
+    <footer class="footer">
+        <div class="footer-brand">Aesthetic <em>Intelligence</em></div>
+        <p>Questions or feedback? <a href="mailto:whois@iabnormal.com">whois@iabnormal.com</a></p>
+        <p class="footer-fine">NIMA &middot; MobileNet &middot; trained on AVA &middot; images are never stored</p>
+    </footer>
 
+    <!-- Lightbox -->
+    <dialog class="lightbox" id="lightbox" aria-labelledby="lb-name">
+        <button class="lb-close" id="lb-close" aria-label="Close">&times;</button>
+        <div class="lb-body">
+            <div class="lb-media"><img id="lb-img" alt="" /></div>
+            <div class="lb-info" id="lb-info"></div>
+        </div>
+    </dialog>
+
+    <script src="static/js/script.js" defer></script>
+</body>
 </html>
