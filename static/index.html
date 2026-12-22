@@ -10,8 +10,13 @@
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Aesthetic Intelligence" />
     <meta property="og:description" content="Instant aesthetic scores for your photos, from a neural network trained on photographer ratings." />
-    <meta property="og:image" content="static/assets/imgs/logo.png" />
+    <meta property="og:url" content="https://iabnormal.com/aesthetic/" />
+    <meta property="og:image" content="https://iabnormal.com/aesthetic/static/assets/imgs/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
 
+    <link rel="icon" href="static/favicon_io/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="static/favicon_io/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="static/favicon_io/favicon-16x16.png" />
     <link rel="apple-touch-icon" href="static/favicon_io/apple-touch-icon.png" />
@@ -37,7 +42,7 @@
 
     <header class="nav" id="nav">
         <a class="brand" href="#top" aria-label="Aesthetic Intelligence, back to top">
-            <img src="static/favicon_io/android-chrome-192x192.png" alt="" width="34" height="34" />
+            <img src="static/assets/imgs/emblem-256.png" alt="" width="38" height="38" />
             <span>Aesthetic <em>Intelligence</em></span>
         </a>
         <nav class="nav-links" aria-label="Sections">
@@ -64,10 +69,7 @@
                 <label class="portal" id="drop-zone" for="file-input" tabindex="0">
                     <span class="portal-ring" aria-hidden="true"></span>
                     <span class="portal-inner">
-                        <svg class="aperture" viewBox="0 0 64 64" aria-hidden="true">
-                            <circle cx="32" cy="32" r="29" />
-                            <path d="M32 3 L45 27 M61 32 L37 45 M32 61 L19 37 M3 32 L27 19 M52.5 11.5 L42 37 M52.5 52.5 L27 42 M11.5 52.5 L22 27 M11.5 11.5 L37 22" />
-                        </svg>
+                        <img class="aperture" src="static/assets/imgs/emblem-256.png" alt="" width="112" height="112" />
                         <span class="portal-title" id="portal-title">Drop images here</span>
                         <span class="portal-sub" id="portal-sub">or click to browse &middot; paste with <kbd>Ctrl</kbd>+<kbd>V</kbd></span>
                         <span class="portal-meta" id="portal-meta">Up to 10 images &middot; 10 MB each &middot; JPEG, PNG, WebP, GIF</span>
@@ -211,6 +213,7 @@
     </main>
 
     <footer class="footer">
+        <img class="footer-emblem" src="static/assets/imgs/emblem-256.png" alt="" width="64" height="64" loading="lazy" />
         <div class="footer-brand">Aesthetic <em>Intelligence</em></div>
         <p>Questions or feedback? <a href="mailto:whois@iabnormal.com">whois@iabnormal.com</a></p>
         <p class="footer-fine">NIMA &middot; MobileNet &middot; trained on AVA &middot; images are never stored</p>

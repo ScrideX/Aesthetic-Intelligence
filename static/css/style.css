@@ -115,7 +115,8 @@ em { font-style: italic; }
 }
 .brand { display: flex; align-items: center; gap: 12px; color: var(--ink); }
 .brand:hover { text-decoration: none; }
-.brand img { border-radius: 50%; }
+.brand img { filter: drop-shadow(0 0 10px rgba(227, 180, 106, 0.35)); transition: transform 0.8s var(--ease); }
+.brand:hover img { transform: rotate(-12deg) scale(1.05); }
 .brand span { font-family: var(--serif); font-size: 1.15rem; letter-spacing: 0.01em; }
 .brand em, .footer-brand em { color: var(--gold); }
 
@@ -191,10 +192,9 @@ h3 { font-size: 1.45rem; }
     transition: background 0.5s var(--ease);
 }
 .aperture {
-    width: clamp(64px, 9vw, 96px); height: auto; margin-bottom: 14px;
-    fill: none; stroke: var(--gold); stroke-width: 1.4; stroke-linecap: round;
-    transition: transform 1.2s var(--ease), stroke 0.4s;
-    filter: drop-shadow(0 0 18px rgba(227, 180, 106, 0.35));
+    width: clamp(84px, 10vw, 112px); height: auto; margin-bottom: 14px;
+    transition: transform 1.2s var(--ease), filter 0.6s var(--ease);
+    filter: drop-shadow(0 0 22px rgba(227, 180, 106, 0.35));
 }
 .portal-title { font-family: var(--serif); font-size: clamp(1.5rem, 2.4vw, 2rem); }
 .portal-sub { color: var(--muted); font-size: 0.95rem; }
@@ -204,17 +204,17 @@ kbd {
     border: 1px solid var(--line-2); background: var(--panel-2); color: var(--ink);
 }
 
-.portal:hover .aperture, .portal.dragover .aperture { transform: rotate(60deg) scale(1.06); }
+.portal:hover .aperture, .portal.dragover .aperture { transform: scale(1.08); filter: drop-shadow(0 0 34px rgba(246, 220, 170, 0.55)); }
 .portal:hover .portal-ring { opacity: 1; }
 .portal.dragover { transform: scale(1.025); }
 .portal.dragover .portal-inner {
     background: radial-gradient(circle at 50% 45%, rgba(227, 180, 106, 0.24), rgba(10, 10, 14, 0.92) 70%);
 }
 .portal.busy { cursor: progress; }
-.portal.busy .aperture { animation: aperture-spin 2.4s var(--ease) infinite; }
+.portal.busy .aperture { animation: aperture-breathe 1.8s ease-in-out infinite; }
 .portal.cooldown { cursor: not-allowed; }
 .portal.cooldown .portal-ring { animation-play-state: paused; opacity: 0.35; }
-@keyframes aperture-spin { 50% { transform: rotate(180deg) scale(0.86); } 100% { transform: rotate(360deg) scale(1); } }
+@keyframes aperture-breathe { 50% { transform: scale(0.9); filter: drop-shadow(0 0 40px rgba(246, 220, 170, 0.7)); } }
 
 .status { min-height: 1.6em; margin: 16px 0 0; text-align: center; color: var(--muted); font-size: 0.92rem; max-width: 520px; margin-left: auto; }
 .status.error { color: var(--bad); }
@@ -403,6 +403,7 @@ kbd {
     border-top: 1px solid var(--line);
     text-align: center; color: var(--muted);
 }
+.footer-emblem { margin: 0 auto 16px; filter: drop-shadow(0 0 18px rgba(227, 180, 106, 0.3)); }
 .footer-brand { font-family: var(--serif); font-size: 1.6rem; color: var(--ink); margin-bottom: 12px; }
 .footer p { margin: 6px 0; }
 .footer-fine { font-size: 0.78rem; color: var(--faint); letter-spacing: 0.04em; }
