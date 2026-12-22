@@ -2,7 +2,7 @@
     "use strict";
 
     // ---------- Config (server values replace these defaults) ----------
-    const cfg = { max_files: 10, max_file_mb: 10, cooldown_seconds: 15, accept_threshold: 5 };
+    const cfg = { max_files: 10, max_file_mb: 10, cooldown_seconds: 15, max_images_per_hour: 100, accept_threshold: 5, consensus: [1.45, 1.6] };
 
     const $ = (sel, root = document) => root.querySelector(sel);
     const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -40,7 +40,10 @@
     fetch("config").then((r) => (r.ok ? r.json() : null)).then((c) => {
         if (!c) return;
         Object.assign(cfg, c);
-        $$("[data-cfg]").forEach((el) => { if (cfg[el.dataset.cfg] != null) el.textContent = cfg[el.dataset.cfg]; });
+        $$("[data-cfg]").forEach((el) => {
+            const v = cfg[el.dataset.cfg];
+            if (v != null && v !== 0) el.textContent = typeof v === "number" ? v.toLocaleString("en") : v;
+        });
         metaEl.innerHTML = `Up to ${cfg.max_files} images &middot; ${cfg.max_file_mb} MB each &middot; JPEG, PNG, WebP, GIF`;
     }).catch(() => {});
 
@@ -52,25 +55,35 @@
 
     // ---------- Score helpers ----------
     function scoreColor(s) {
-        // rose below 4, through gold at 5, to jade at 6.5+
+        // rose at 3.5 and below, through gold at 5, to jade at 6.5+
         let h, sat, l;
-        if (s <= 4) { h = 9; sat = 70; l = 70; }
-        else if (s <= 5) { const t = s - 4; h = 9 + 28 * t; sat = 70; l = 70 - 5 * t; }
+        if (s <= 3.5) { h = 9; sat = 70; l = 70; }
+        else if (s <= 5) { const t = (s - 3.5) / 1.5; h = 9 + 28 * t; sat = 70; l = 70 - 5 * t; }
         else if (s <= 6.5) { const t = (s - 5) / 1.5; h = 37 + 109 * t; sat = 69 - 23 * t; l = 65 + 5 * t; }
         else { h = 146; sat = 46; l = 70; }
         return `hsl(${h.toFixed(0)} ${sat.toFixed(0)}% ${l.toFixed(0)}%)`;
     }
     function consensus(std) {
-        if (std < 1.5) return "Raters would broadly agree.";
-        if (std < 1.7) return "Opinion would be somewhat split.";
-        return "Divisive: raters would disagree.";
+        if (std < cfg.consensus[0]) return "Raters would broadly agree.";
+        if (std < cfg.consensus[1]) return "Opinion would be somewhat split.";
+        return "Raters would disagree.";
     }
     function describe(s) {
-        if (s >= 7) return "Exceptional. Very few images reach this.";
-        if (s >= 6) return "Striking. This frame holds the eye.";
+        if (s >= 8) return "Exceptional. Only about 2 in 100 rated photos reach this.";
+        if (s >= 6.5) return "Striking. This frame holds the eye.";
         if (s >= 5) return "Pleasing and deliberate. A keeper.";
-        if (s >= 4) return "An everyday snapshot. Fine, but forgettable.";
+        if (s >= 3.5) return "An everyday snapshot. Fine, but forgettable.";
         return "Struggles. Check focus, exposure and subject.";
+    }
+    function beats(r) {
+        if (r.percentile == null) return "";
+        const p = r.percentile;
+        return p >= 50 ? `Top ${Math.max(1, Math.ceil(100 - p))}%` : `Bottom ${Math.max(1, Math.ceil(p))}%`;
+    }
+    function waitText(sec) {
+        if (sec < 90) return `${sec}s`;
+        const m = Math.floor(sec / 60), s = sec % 60;
+        return `${m}:${String(s).padStart(2, "0")}`;
     }
     const RING_C = 2 * Math.PI * 30;
 
@@ -129,13 +142,13 @@
             return;
         }
         const r = item.result;
-        const color = scoreColor(r.mean_score);
+        const color = scoreColor(r.score);
         const keep = r.status === "accepted";
         el.className = `card ${r.status}`;
         el.style.setProperty("--score-color", color);
         el.tabIndex = 0;
         el.setAttribute("role", "button");
-        el.setAttribute("aria-label", `${item.name}: score ${r.mean_score.toFixed(2)}, ${keep ? "keeper" : "skip"}. Open details.`);
+        el.setAttribute("aria-label", `${item.name}: score ${r.score.toFixed(2)}, ${keep ? "keeper" : "skip"}. Open details.`);
         el.innerHTML = `
             <div class="card-media">
                 <div class="frame"><img src="${item.url}" alt="" /></div>
@@ -149,15 +162,15 @@
             </div>
             <div class="card-body">
                 <div class="card-name"></div>
-                <div class="card-line">&plusmn; ${r.std_score.toFixed(2)} &middot; ${esc(consensus(r.std_score))}</div>
+                <div class="card-line">${r.percentile != null ? `<b class="beats">${beats(r)}</b> &middot; ` : ""}${esc(consensus(r.std_score))}</div>
                 ${distHTML(r.distribution)}
             </div>`;
         $(".card-name", el).textContent = item.name;
         $("img", el).alt = item.name;
         requestAnimationFrame(() => requestAnimationFrame(() => {
-            $(".ring .fill", el).style.strokeDashoffset = RING_C * (1 - (r.mean_score - 1) / 9);
+            $(".ring .fill", el).style.strokeDashoffset = RING_C * (1 - (r.score - 1) / 9);
         }));
-        countUp($(".ring-val", el), r.mean_score);
+        countUp($(".ring-val", el), r.score);
         growBars(el);
     }
 
@@ -166,12 +179,12 @@
     function arrange() {
         const ordered = [...items].sort((a, b) => {
             if (sortBy === "order") return a.order - b.order;
-            const sa = a.state === "done" ? a.result.mean_score : a.state === "pending" ? 99 : -1;
-            const sb = b.state === "done" ? b.result.mean_score : b.state === "pending" ? 99 : -1;
+            const sa = a.state === "done" ? a.result.score : a.state === "pending" ? 99 : -1;
+            const sb = b.state === "done" ? b.result.score : b.state === "pending" ? 99 : -1;
             return sb - sa || a.order - b.order;
         });
         // rank badges for the top three
-        const ranked = scored().sort((a, b) => b.result.mean_score - a.result.mean_score);
+        const ranked = scored().sort((a, b) => b.result.score - a.result.score);
         ranked.forEach((it, idx) => {
             const badge = $(".rank", it.el);
             if (!badge) return;
@@ -188,14 +201,14 @@
     function renderSummary() {
         const s = scored();
         if (!s.length) { summaryEl.innerHTML = ""; return; }
-        const avg = s.reduce((t, i) => t + i.result.mean_score, 0) / s.length;
+        const avg = s.reduce((t, i) => t + i.result.score, 0) / s.length;
         const keepers = s.filter((i) => i.result.status === "accepted").length;
-        const best = s.reduce((a, b) => (b.result.mean_score > a.result.mean_score ? b : a));
+        const best = s.reduce((a, b) => (b.result.score > a.result.score ? b : a));
         summaryEl.innerHTML = `
             <div class="stat"><b>${s.length}</b><span>Scored</span></div>
             <div class="stat"><b>${avg.toFixed(2)}</b><span>Average</span></div>
             <div class="stat"><b>${keepers}<small style="font-size:.6em;color:var(--muted)"> / ${s.length}</small></b><span>Keepers</span></div>
-            <div class="stat best"><b></b><span>Top pick &middot; ${best.result.mean_score.toFixed(2)}</span></div>`;
+            <div class="stat best"><b></b><span>Top pick &middot; ${best.result.score.toFixed(2)}</span></div>`;
         $(".stat.best b", summaryEl).textContent = best.name;
     }
 
@@ -219,8 +232,8 @@
                 subEl.innerHTML = HINT;
                 return;
             }
-            titleEl.textContent = `Next batch in ${left}s`;
-            subEl.textContent = "Taking a breath between batches";
+            titleEl.textContent = `Next batch in ${waitText(left)}`;
+            subEl.textContent = left > 60 ? "Hourly limit reached. Thanks for your patience" : "Taking a breath between batches";
         };
         tick();
         cooldownTimer = setInterval(tick, 250);
@@ -229,7 +242,8 @@
     function blocked() {
         if (busy) { setStatus("Still scoring the last batch…"); return true; }
         if (inCooldown()) {
-            setStatus(`One batch every ${cfg.cooldown_seconds} seconds. Try again in ${Math.ceil((cooldownUntil - Date.now()) / 1000)}s.`, true);
+            const left = Math.ceil((cooldownUntil - Date.now()) / 1000);
+            setStatus(left > 60 ? `You can score ${cfg.max_images_per_hour} images an hour. Try again in ${waitText(left)}.` : `One batch every ${cfg.cooldown_seconds} seconds. Try again in ${left}s.`, true);
             return true;
         }
         return false;
@@ -259,6 +273,7 @@
         busy = true;
         portal.classList.add("busy");
         titleEl.textContent = `Scoring ${files.length} image${files.length > 1 ? "s" : ""}…`;
+        subEl.textContent = `About ${Math.max(2, Math.round(files.length * 1.1))} seconds`;
         setStatus(notes.length ? capital(notes.join("; ")) + "." : "");
 
         const batch = files.map((f) => {
@@ -279,7 +294,7 @@
             const res = await fetch("curate/", { method: "POST", body: form });
             let data = null;
             try { data = await res.json(); } catch (_) { /* non-JSON error page */ }
-            if (res.status === 429) {
+            if (res.status === 429 || res.status === 503) {
                 cooldown = parseInt(res.headers.get("Retry-After") || cfg.cooldown_seconds, 10);
                 batch.forEach((it) => { it.el.remove(); URL.revokeObjectURL(it.url); });
                 items = items.filter((it) => !batch.includes(it));
@@ -291,7 +306,7 @@
             } else {
                 batch.forEach((it, i) => {
                     const r = data[i];
-                    if (r && r.status !== "error" && typeof r.mean_score === "number") { it.state = "done"; it.result = r; }
+                    if (r && r.status !== "error" && typeof r.score === "number") { it.state = "done"; it.result = r; }
                     else { it.state = "error"; it.error = (r && r.error) || "Couldn't score this image."; }
                     fillCard(it);
                 });
@@ -304,6 +319,7 @@
         } finally {
             busy = false;
             portal.classList.remove("busy");
+            subEl.innerHTML = HINT;
             if (!items.length) resultsEl.hidden = true;
             arrange();
             renderSummary();
@@ -371,19 +387,20 @@
         $("#lb-img").src = item.url;
         $("#lb-img").alt = item.name;
         const info = $("#lb-info");
-        info.style.setProperty("--score-color", scoreColor(r.mean_score));
+        info.style.setProperty("--score-color", scoreColor(r.score));
         const keep = r.status === "accepted";
         info.innerHTML = `
             <h3 id="lb-name"></h3>
             <div class="lb-score"><span class="lb-num">0.00</span> <small>/ 10</small></div>
             <span class="verdict" style="--tone:${keep ? "var(--good)" : "var(--bad)"}">${keep ? "Keeper" : "Skip"}</span>
-            <p style="margin-top:18px;color:var(--ink)">${esc(describe(r.mean_score))}</p>
+            <p style="margin-top:18px;color:var(--ink)">${esc(describe(r.score))}</p>
+            ${r.percentile != null ? `<p class="lb-rank">Better than <b>${Math.round(r.percentile)}%</b> of ${cfg.reference_photos ? cfg.reference_photos.toLocaleString() : "the"} photos people rated</p>` : ""}
             ${distHTML(r.distribution)}
-            <p>Predicted share of votes for each score. Spread &plusmn; ${r.std_score.toFixed(2)}: ${esc(consensus(r.std_score).toLowerCase())}</p>
+            <p>How a panel of photographers would likely vote, from 1 to 10. Their average would be ${r.panel_mean.toFixed(2)}, with a spread of &plusmn;&nbsp;${r.std_score.toFixed(2)}. ${esc(consensus(r.std_score))}</p>
             <p>Most likely vote: <b style="color:var(--ink)">${r.distribution.indexOf(Math.max(...r.distribution)) + 1}</b> &middot; keeper line: ${Number(cfg.accept_threshold).toFixed(1)}</p>`;
         $("#lb-name", info).textContent = item.name;
         lb.showModal();
-        countUp($(".lb-num", info), r.mean_score, 900);
+        countUp($(".lb-num", info), r.score, 900);
         growBars(info);
     }
     grid.addEventListener("click", (e) => {

@@ -4,6 +4,5 @@
 *.pyc
 .venv
 venv
+weights
 static/assets/imgs/preview.png
-utils/check_dataset.py
-utils/data_loader.py

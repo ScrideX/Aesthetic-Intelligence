@@ -109,17 +109,17 @@
                 <article class="step" data-reveal>
                     <span class="step-no">01</span>
                     <h3>It looks</h3>
-                    <p>Your image is squeezed to 224&nbsp;&times;&nbsp;224 pixels and read by MobileNet, a compact vision network that picks up light, colour, texture, edges and layout.</p>
+                    <p>Your image is resized so its short side is 299 pixels, and the centre square is read by InceptionResNetV2, a deep vision network that picks up light, colour, texture, edges and layout.</p>
                 </article>
                 <article class="step" data-reveal>
                     <span class="step-no">02</span>
                     <h3>It weighs</h3>
-                    <p>A head trained on the AVA dataset, about 250,000 photos each rated by around 200 photographers, predicts how a crowd of raters would vote from 1 to 10.</p>
+                    <p>A head trained on the AVA dataset, about 250,000 photos each rated by around 200 photographers, predicts how a panel of raters would vote from 1 to 10.</p>
                 </article>
                 <article class="step" data-reveal>
                     <span class="step-no">03</span>
-                    <h3>It decides</h3>
-                    <p>The average of those predicted votes is your score, and how widely they spread shows how divided the crowd would be. 5 or more makes a keeper.</p>
+                    <h3>It ranks</h3>
+                    <p>The panel's average is placed among <span data-cfg="reference_photos">1,200</span> photos that people have rated, and that rank becomes your score. 5.0 is the middle photo, so 5 or more makes a keeper.</p>
                 </article>
             </div>
         </section>
@@ -127,10 +127,11 @@
         <!-- Scale -->
         <section class="section" id="scale" aria-labelledby="scale-title">
             <p class="eyebrow" data-reveal>Reading the score</p>
-            <h2 id="scale-title" data-reveal>A tough, honest critic.</h2>
+            <h2 id="scale-title" data-reveal>Ranked against real ratings.</h2>
             <p class="section-lead" data-reveal>
-                The model scores like a crowd, not a fan. Crowds rarely agree on extremes, so nearly every
-                image lands between 4 and 7. Half a point is a real difference.
+                Your score shows where your photo would land among <span data-cfg="reference_photos">1,200</span> photos
+                rated by people. 5.0 is the middle of the pack, and every 1.5 points is a big step up or down.
+                The card also tells you which share you're in, like <em>Top 10%</em>.
             </p>
             <div class="scale" data-reveal>
                 <div class="scale-bar" aria-hidden="true"><span class="scale-threshold" title="Keeper line: 5.0"></span></div>
@@ -138,11 +139,11 @@
                     <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span>
                 </div>
                 <dl class="bands">
-                    <div><dt>Below 4</dt><dd>Rare. Usually blur, murky exposure or no clear subject.</dd></div>
-                    <div><dt>4 to 5</dt><dd>An everyday snapshot. Nothing wrong, nothing that holds the eye.</dd></div>
-                    <div><dt>5 to 6</dt><dd>Deliberate and pleasing. Light, framing and subject work together.</dd></div>
-                    <div><dt>6 to 7</dt><dd>Striking. The kind of frame people stop scrolling for.</dd></div>
-                    <div><dt>Above 7</dt><dd>Exceptional and very rare, even for professionals.</dd></div>
+                    <div><dt>Below 3.5</dt><dd>The bottom 16%. Usually blur, murky exposure or no clear subject.</dd></div>
+                    <div><dt>3.5 to 5</dt><dd>Below the middle. An everyday snapshot: nothing wrong, nothing that holds the eye.</dd></div>
+                    <div><dt>5 to 6.5</dt><dd>The top half. Deliberate and pleasing: light, framing and subject work together.</dd></div>
+                    <div><dt>6.5 to 8</dt><dd>The top 16%. Striking, the kind of frame people stop scrolling for.</dd></div>
+                    <div><dt>8 and above</dt><dd>The top 2%. Exceptional and rare, even for professionals.</dd></div>
                 </dl>
             </div>
         </section>
@@ -154,19 +155,34 @@
             <div class="faq" id="faq-list">
                 <details data-reveal>
                     <summary>What is Aesthetic Intelligence?</summary>
-                    <div class="answer"><p>A free tool that scores how visually appealing an image is. It runs NIMA (Neural Image Assessment), a deep learning model that predicts how a large group of photographers would rate your photo, and it gives you the result in a second or two.</p></div>
+                    <div class="answer"><p>A free tool that scores how visually appealing an image is. It runs NIMA (Neural Image Assessment) on InceptionResNetV2, a deep learning model that predicts how a large group of photographers would rate your photo, then ranks that prediction against photos people have actually rated. It takes about a second per photo.</p></div>
                 </details>
                 <details data-reveal>
                     <summary>What does the score actually mean?</summary>
-                    <div class="answer"><p>The model predicts the share of raters who would give each score from 1 to 10. Your score is the average of that prediction. Because crowds rarely agree on extremes, most real photos land between 4 and 7: about 5 is typical, 6 is strong, and above 7 is exceptional.</p></div>
+                    <div class="answer">
+                        <p>It's a rank, shown on a 1 to 10 scale. The model predicts how a panel of photographers would vote on your photo, and that prediction is compared with <span data-cfg="reference_photos">1,200</span> photos that real people have rated.</p>
+                        <ul>
+                            <li><strong>5.0</strong> is the middle: better than half of them.</li>
+                            <li><strong>6.5</strong> puts you in the top 16%, and <strong>8.0</strong> in the top 2%.</li>
+                            <li><strong>3.5</strong> is the bottom 16%.</li>
+                        </ul>
+                        <p>Raw panel averages bunch up between about 4 and 6.5, so a ranked scale makes the differences between your photos easier to see. Open any card for the raw average too.</p>
+                    </div>
                 </details>
                 <details data-reveal>
                     <summary>How is a keeper decided?</summary>
-                    <div class="answer"><p>Any image that scores 5.0 or more is marked a <strong>keeper</strong>, and anything below is a <strong>skip</strong>. It's meant as a quick first pass through a shoot, for example to pick the best of ten similar frames. The final call is yours.</p></div>
+                    <div class="answer"><p>Any image that scores 5.0 or more, which means it would rank in the top half, is marked a <strong>keeper</strong>, and anything below is a <strong>skip</strong>. It's meant as a quick first pass through a shoot, for example to pick the best of ten similar frames. The final call is yours.</p></div>
                 </details>
                 <details data-reveal>
-                    <summary>What does the &plusmn; number and the little bar chart show?</summary>
-                    <div class="answer"><p>The bars show how the predicted votes spread across 1 to 10. The &plusmn; value is the width of that spread. A small spread means raters would mostly agree. A large one means the image divides opinion, which is common for bold, unconventional or high-contrast shots.</p></div>
+                    <summary>What do the bar chart and &ldquo;raters would agree&rdquo; mean?</summary>
+                    <div class="answer"><p>The bars show how a panel of photographers would likely split their votes from 1 to 10. Open a card to see the &plusmn; value, the width of that spread. A small spread means raters would mostly agree. A large one means the image divides opinion, which is common for bold, unconventional or high-contrast shots.</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>How accurate is it?</summary>
+                    <div class="answer">
+                        <p>It was tested on 600 photos from TAD66K, a separate set the model never saw, each rated by more than 1,200 people. Shown two photos whose ratings differ by at least half a point, it picks the one people preferred <strong>66%</strong> of the time (the model this site used before managed 61%).</p>
+                        <p>That's a strong hint, not a verdict: taste is personal, and even large groups of people disagree. It's most useful for comparing similar shots from the same shoot.</p>
+                    </div>
                 </details>
                 <details data-reveal>
                     <summary>What is the model looking at?</summary>
@@ -186,7 +202,7 @@
                 </details>
                 <details data-reveal>
                     <summary>Does resolution or megapixels change the score?</summary>
-                    <div class="answer"><p>Hardly. Every image is resized to 224 &times; 224 pixels before scoring, so a 50-megapixel file earns no extra points and fine noise mostly disappears. Very wide or tall images are squeezed into a square, so a panorama can score differently from a crop of the same scene.</p></div>
+                    <div class="answer"><p>Hardly. Every image is resized so its short side is 299 pixels, so a 50-megapixel file earns no extra points and fine noise mostly disappears. The model then reads the centre square, so the far edges of a very wide or tall image (like a panorama) aren't part of the score.</p></div>
                 </details>
                 <details data-reveal>
                     <summary>Which files can I upload?</summary>
@@ -194,7 +210,7 @@
                 </details>
                 <details data-reveal>
                     <summary>Are there any limits?</summary>
-                    <div class="answer"><p>Up to <span data-cfg="max_files">10</span> images per batch, <span data-cfg="max_file_mb">10</span> MB each, and one batch every <span data-cfg="cooldown_seconds">15</span> seconds. The limits keep the service fast and free for everyone.</p></div>
+                    <div class="answer"><p>Up to <span data-cfg="max_files">10</span> images per batch, <span data-cfg="max_file_mb">10</span> MB each, one batch every <span data-cfg="cooldown_seconds">15</span> seconds, and <span data-cfg="max_images_per_hour">100</span> images an hour per visitor. The service runs on one shared processor, and the limits keep it fast and free for everyone.</p></div>
                 </details>
                 <details data-reveal>
                     <summary>Are my images stored or shared?</summary>
@@ -216,7 +232,7 @@
         <img class="footer-emblem" src="static/assets/imgs/emblem-256.png" alt="" width="64" height="64" loading="lazy" />
         <div class="footer-brand">Aesthetic <em>Intelligence</em></div>
         <p>Questions or feedback? <a href="mailto:whois@iabnormal.com">whois@iabnormal.com</a></p>
-        <p class="footer-fine">NIMA &middot; MobileNet &middot; trained on AVA &middot; images are never stored</p>
+        <p class="footer-fine">NIMA &middot; InceptionResNetV2 &middot; trained on AVA &middot; ranked against real ratings &middot; images are never stored</p>
     </footer>
 
     <!-- Lightbox -->
