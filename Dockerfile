@@ -30,5 +30,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=60s --timeout=5s --start-period=90s \
   CMD python -c "import urllib.request,os; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"PORT\"]}/health', timeout=4)"
 
-# --proxy-headers: trust X-Forwarded-For from the reverse proxy (Caddy) so rate limits are per visitor.
-CMD ["sh", "-c", "exec uvicorn app:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*' --workers 1"]
+# --no-proxy-headers: the app reads the visitor's IP itself from the last X-Forwarded-For entry (see client_ip),
+# which a visitor can't fake; uvicorn's own handling would trust the first one.
+CMD ["sh", "-c", "exec uvicorn app:app --host 0.0.0.0 --port ${PORT} --no-proxy-headers --workers 1"]

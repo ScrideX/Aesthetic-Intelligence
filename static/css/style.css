@@ -29,6 +29,27 @@
 
 html { scroll-behavior: smooth; scroll-padding-top: 90px; }
 
+/* Scrollbars: a slim gold-to-silver thumb, like the logo, on a near-black track. Chrome, Edge and Safari use the
+   ::-webkit-scrollbar version (and ignore it wherever scrollbar-color is set, so that stays Firefox-only); Firefox
+   has no such selectors and gets the plain colours. Applies to the page and to the detail view's scroll area. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track {
+    background: linear-gradient(90deg, #050507, #0e0e13 50%, #050507);
+    box-shadow: inset 1px 0 0 rgba(227, 180, 106, 0.1);
+}
+::-webkit-scrollbar-thumb {
+    border: 3px solid transparent; border-radius: 999px; background-clip: padding-box;
+    background-color: rgba(227, 180, 106, 0.5);
+    background-image: linear-gradient(180deg, rgba(246, 220, 170, 0.75), rgba(227, 180, 106, 0.35) 45%, rgba(205, 210, 218, 0.6));
+}
+::-webkit-scrollbar-thumb:hover { background-color: rgba(246, 220, 170, 0.8); border-width: 2px; }
+::-webkit-scrollbar-thumb:active { background-color: var(--gold-2); box-shadow: 0 0 10px rgba(246, 220, 170, 0.7); border-width: 2px; }
+::-webkit-scrollbar-corner { background: #050507; }
+::-webkit-scrollbar-button { display: none; }
+@supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-color: rgba(227, 180, 106, 0.6) #0b0b10; scrollbar-width: thin; }
+}
+
 body {
     margin: 0;
     background: var(--bg);

@@ -434,7 +434,18 @@ def calibrate(raw_mean: float):
 
 
 def client_ip(request: Request) -> str:
-    # uvicorn runs with --proxy-headers, so this is the visitor's IP behind Caddy.
+    """The visitor's IP address, for the per-visitor limits.
+
+    Behind Caddy, the last X-Forwarded-For entry is the address Caddy itself saw the visitor connect from; anything
+    before it was sent by the visitor and can be faked, so it is ignored. (uvicorn's --proxy-headers would trust the
+    first entry, which let a visitor skip the break by sending a made-up header.) Without the header (no proxy), the
+    connecting address is used.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        last = forwarded.split(",")[-1].strip()
+        if last:
+            return last
     return request.client.host if request.client else "unknown"
 
 
