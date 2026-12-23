@@ -2,7 +2,8 @@
     "use strict";
 
     // ---------- Config (server values replace these defaults) ----------
-    const cfg = { max_files: 10, max_file_mb: 10, cooldown_seconds: 15, max_images_per_hour: 100, accept_threshold: 5, consensus: [1.45, 1.6] };
+    const cfg = { max_files: 50, max_file_mb: 10, cooldown_seconds: 900, large_batch: 10, large_batch_extra_seconds: 900, accept_threshold: 5, consensus: [1.45, 1.6] };
+    const mins = (sec) => Math.round(sec / 60);
 
     const $ = (sel, root = document) => root.querySelector(sel);
     const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -33,6 +34,8 @@
     let busy = false;
     let cooldownUntil = 0;
     let cooldownTimer = null;
+    let cooldownWhy = "";
+    const COOLDOWN_KEY = "ai-cooldown";
     let filter = "all";
     let sortBy = "score";
 
@@ -44,8 +47,18 @@
             const v = cfg[el.dataset.cfg];
             if (v != null && v !== 0) el.textContent = typeof v === "number" ? v.toLocaleString("en") : v;
         });
-        metaEl.innerHTML = `Up to ${cfg.max_files} images &middot; ${cfg.max_file_mb} MB each &middot; JPEG, PNG, WebP, GIF`;
+        metaEl.innerHTML = metaText();
+        $$("[data-cfg-min]").forEach((el) => {
+            const v = cfg[el.dataset.cfgMin];
+            if (v) el.textContent = mins(v);
+        });
+        $$("[data-cfg-sum]").forEach((el) => { el.textContent = mins(cfg.cooldown_seconds + cfg.large_batch_extra_seconds); });
     }).catch(() => {});
+
+    function metaText() {
+        return `Up to ${cfg.max_files} images &middot; ${cfg.max_file_mb} MB each &middot; then a ${mins(cfg.cooldown_seconds)}-minute break (${mins(cfg.cooldown_seconds + cfg.large_batch_extra_seconds)} after more than ${cfg.large_batch})`;
+    }
+    metaEl.innerHTML = metaText();
 
     // ---------- Status ----------
     function setStatus(msg, isError = false) {
@@ -214,13 +227,48 @@
 
     // ---------- Upload ----------
     function isImage(f) {
-        return (f.type && f.type.startsWith("image/")) || /\.(jpe?g|png|webp|gif|bmp|tiff?)$/i.test(f.name);
+        return (f.type && f.type.startsWith("image/")) || /\.(jpe?g|png|webp|avif|gif|bmp|tiff?|heic|heif)$/i.test(f.name);
     }
 
     function inCooldown() { return Date.now() < cooldownUntil; }
 
-    function startCooldown(seconds) {
+    // The model only looks at a 299-pixel square, so each photo is shrunk here, in the browser, before it's sent:
+    // uploads are about 100 KB instead of several MB, and only that small copy ever leaves the device.
+    // Anything the browser can't decode, or that the server should explain (tiny, very long), goes as it is.
+    const SHRINK_TO = 1000;     // short side, in pixels (the server then reads it much like the original)
+    const MAX_UPLOAD_MB = 150;  // whole batch; the proxy refuses more
+    async function shrink(file) {
+        if (!window.createImageBitmap) return null;
+        let bmp;
+        try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); } catch (_) { return null; }
+        try {
+            const short = Math.min(bmp.width, bmp.height);
+            if (short < 64 || Math.max(bmp.width, bmp.height) / short > 10) return null;
+            const k = Math.min(1, SHRINK_TO / short);
+            const heic = /\.(heic|heif)$/i.test(file.name) || /hei[cf]/.test(file.type);
+            if (k === 1 && !heic && file.size < 2 * 1048576) return null;  // already small: send it untouched
+            const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+            const canvas = document.createElement("canvas");
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#fff";  // transparent areas count as white, as on the server
+            ctx.fillRect(0, 0, w, h);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(bmp, 0, 0, w, h);
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.95));
+            return blob && blob.size ? blob : null;
+        } catch (_) {
+            return null;
+        } finally {
+            if (bmp.close) bmp.close();
+        }
+    }
+
+    function startCooldown(seconds, why = "") {
         cooldownUntil = Date.now() + seconds * 1000;
+        cooldownWhy = why || (seconds > cfg.cooldown_seconds ? "big" : "batch");
+        try { localStorage.setItem(COOLDOWN_KEY, JSON.stringify({ until: cooldownUntil, why: cooldownWhy })); } catch (_) { /* private mode */ }
         portal.classList.add("cooldown");
         clearInterval(cooldownTimer);
         const tick = () => {
@@ -233,7 +281,9 @@
                 return;
             }
             titleEl.textContent = `Next batch in ${waitText(left)}`;
-            subEl.textContent = left > 60 ? "Hourly limit reached. Thanks for your patience" : "Taking a breath between batches";
+            subEl.textContent = cooldownWhy === "traffic" ? "The server is busy. Waiting for a free slot"
+                : cooldownWhy === "big" ? `A longer break after more than ${cfg.large_batch} images`
+                : `One batch every ${mins(cfg.cooldown_seconds)} minutes keeps it free for everyone`;
         };
         tick();
         cooldownTimer = setInterval(tick, 250);
@@ -242,8 +292,10 @@
     function blocked() {
         if (busy) { setStatus("Still scoring the last batch…"); return true; }
         if (inCooldown()) {
-            const left = Math.ceil((cooldownUntil - Date.now()) / 1000);
-            setStatus(left > 60 ? `You can score ${cfg.max_images_per_hour} images an hour. Try again in ${waitText(left)}.` : `One batch every ${cfg.cooldown_seconds} seconds. Try again in ${left}s.`, true);
+            const left = waitText(Math.ceil((cooldownUntil - Date.now()) / 1000));
+            setStatus(cooldownWhy === "traffic"
+                ? `The server is busy right now. Please try again in ${left}.`
+                : `You can score your next batch in ${left}. The break keeps the service free and fast for everyone.`, true);
             return true;
         }
         return false;
@@ -255,14 +307,12 @@
         if (!files.length) return;
 
         const notes = [];
-        const heic = files.filter((f) => /\.(heic|heif)$/i.test(f.name) || /hei[cf]/.test(f.type));
-        if (heic.length) notes.push(`HEIC isn't supported, so export ${heic.length === 1 ? "it" : "them"} as JPEG (${heic.length} skipped)`);
-        files = files.filter((f) => !heic.includes(f));
         const nonImg = files.filter((f) => !isImage(f));
         if (nonImg.length) notes.push(`${nonImg.length} non-image file${nonImg.length > 1 ? "s" : ""} skipped`);
         files = files.filter(isImage);
         const big = files.filter((f) => f.size > cfg.max_file_mb * 1024 * 1024);
-        if (big.length) notes.push(`${big.length} over ${cfg.max_file_mb} MB skipped`);
+        if (big.length === 1) notes.push(`"${big[0].name}" is ${(big[0].size / 1048576).toFixed(1)} MB, over the ${cfg.max_file_mb} MB limit, so it was skipped`);
+        else if (big.length) notes.push(`${big.length} files over the ${cfg.max_file_mb} MB limit were skipped`);
         files = files.filter((f) => !big.includes(f));
         if (files.length > cfg.max_files) {
             notes.push(`only the first ${cfg.max_files} were taken`);
@@ -272,12 +322,40 @@
 
         busy = true;
         portal.classList.add("busy");
+        titleEl.textContent = `Preparing ${files.length} image${files.length > 1 ? "s" : ""}…`;
+        subEl.textContent = "Shrinking them on your device first";
+        setStatus("");
+
+        // Shrink each photo on this device (one at a time, to keep memory low)
+        let uploads = [];
+        const heicFailed = [];
+        for (const f of files) {
+            const small = await shrink(f);
+            const heic = /\.(heic|heif)$/i.test(f.name) || /hei[cf]/.test(f.type);
+            if (!small && heic) { heicFailed.push(f); continue; }  // this browser can't open HEIC, and neither can the server
+            uploads.push({ file: f, body: small || f });
+        }
+        if (heicFailed.length) notes.push(`${heicFailed.length === 1 ? "an iPhone HEIC photo" : heicFailed.length + " iPhone HEIC photos"} couldn't be opened in this browser, so export ${heicFailed.length === 1 ? "it" : "them"} as JPEG (or use Safari)`);
+        let total = 0;
+        const fits = uploads.filter((u) => (total += u.body.size) <= MAX_UPLOAD_MB * 1048576);
+        if (fits.length < uploads.length) notes.push(`only the first ${fits.length} fit in one upload; send the rest next`);
+        uploads = fits;
+        if (!uploads.length) {
+            busy = false;
+            portal.classList.remove("busy");
+            titleEl.textContent = touch ? "Add your photos" : "Drop images here";
+            subEl.innerHTML = HINT;
+            setStatus(capital(notes.join("; ")) + ".", true);
+            return;
+        }
+        files = uploads.map((u) => u.file);
         titleEl.textContent = `Scoring ${files.length} image${files.length > 1 ? "s" : ""}…`;
-        subEl.textContent = `About ${Math.max(2, Math.round(files.length * 1.1))} seconds`;
+        subEl.textContent = `About ${Math.max(2, Math.round(files.length * 0.9))} seconds`;
         setStatus(notes.length ? capital(notes.join("; ")) + "." : "");
 
-        const batch = files.map((f) => {
-            const item = { id: nextId++, name: f.name || "pasted image", url: URL.createObjectURL(f), order: nextId, state: "pending" };
+        const batch = uploads.map((u) => {
+            const f = u.file;
+            const item = { id: nextId++, name: f.name || "pasted image", url: URL.createObjectURL(u.body), order: nextId, state: "pending" };
             item.el = cardShell(item);
             items.push(item);
             return item;
@@ -287,20 +365,23 @@
         if (batch[0]) requestAnimationFrame(() => resultsEl.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" }));
 
         const form = new FormData();
-        files.forEach((f, i) => form.append("files", f, batch[i].name));
+        uploads.forEach((u, i) => form.append("files", u.body, batch[i].name));
 
-        let cooldown = cfg.cooldown_seconds;
+        let cooldown = 0, why = "";
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 300000);
         try {
-            const res = await fetch("curate/", { method: "POST", body: form });
+            const res = await fetch("curate/", { method: "POST", body: form, signal: ctrl.signal });
             let data = null;
             try { data = await res.json(); } catch (_) { /* non-JSON error page */ }
-            if (res.status === 429 || res.status === 503) {
-                cooldown = parseInt(res.headers.get("Retry-After") || cfg.cooldown_seconds, 10);
+            if ((res.status === 429 || res.status === 503) && data && data.detail) {
+                cooldown = parseInt(res.headers.get("Retry-After") || "30", 10);
+                if (res.status === 503) why = "traffic";
                 batch.forEach((it) => { it.el.remove(); URL.revokeObjectURL(it.url); });
                 items = items.filter((it) => !batch.includes(it));
                 setStatus((data && data.detail) || "Too many requests. Please wait a moment.", true);
             } else if (!res.ok || !Array.isArray(data)) {
-                const msg = (data && data.detail) || (res.status === 413 ? "That batch is too large." : "The server couldn't score these. Please try again.");
+                const msg = httpError(res.status, data);
                 batch.forEach((it) => { it.state = "error"; it.error = msg; fillCard(it); });
                 setStatus(msg, true);
             } else {
@@ -311,23 +392,56 @@
                     fillCard(it);
                 });
                 const ok = batch.filter((b) => b.state === "done").length;
-                if (!notes.length) setStatus(ok ? `${ok} image${ok > 1 ? "s" : ""} scored. ${touch ? "Tap" : "Click"} any card for the full breakdown.` : "");
+                const bad = batch.length - ok;
+                const told = parseInt(res.headers.get("X-Cooldown-Seconds") || "", 10);
+                cooldown = Number.isFinite(told) ? told : ok ? cfg.cooldown_seconds + (ok > cfg.large_batch ? cfg.large_batch_extra_seconds : 0) : 0;
+                const parts = [];
+                if (ok) parts.push(`${ok} image${ok > 1 ? "s" : ""} scored. ${touch ? "Tap" : "Click"} any card for the full breakdown.`);
+                if (bad) parts.push(bad === 1 && batch.length === 1 ? batch[0].error : `${bad} couldn't be scored: each card says why.`);
+                if (notes.length) parts.push(capital(notes.join("; ")) + ".");
+                if (cooldown) parts.push(`Your next batch can go in ${mins(cooldown)} minutes.`);
+                setStatus(parts.join(" "), bad > 0 && !ok);
             }
         } catch (err) {
-            batch.forEach((it) => { it.state = "error"; it.error = "Network error. Check your connection."; fillCard(it); });
-            setStatus("Couldn't reach the server. Check your connection and try again.", true);
+            const msg = err && err.name === "AbortError"
+                ? "Scoring took too long and was stopped. The server may be very busy: try again in a minute, or with fewer images."
+                : !navigator.onLine
+                    ? "You seem to be offline. Check your connection and try again."
+                    : "Couldn't reach the server: the connection dropped or the upload was blocked. Check your connection and try again.";
+            batch.forEach((it) => { it.state = "error"; it.error = msg; fillCard(it); });
+            setStatus(msg, true);
         } finally {
+            clearTimeout(timer);
             busy = false;
             portal.classList.remove("busy");
             subEl.innerHTML = HINT;
             if (!items.length) resultsEl.hidden = true;
             arrange();
             renderSummary();
-            startCooldown(cooldown);
+            if (cooldown > 0) startCooldown(cooldown, why);
         }
     }
 
     const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+    // A clear reason for every way a request can fail
+    function httpError(status, data) {
+        const detail = data && data.detail;
+        if (status === 400 && detail) return detail;
+        if (status === 413) return "That batch is too big to upload in one go. Try fewer or smaller images.";
+        if (status === 503) return detail || "The server is busy right now. Please try again in a minute.";
+        if (status === 429) return detail || "Please wait a little before scoring more images.";
+        if (status === 500) return detail || "Something failed on our side. It's been reported, so please try again in a moment.";
+        if (status === 502 || status === 504) return "The server is busy or restarting. Please try again in a minute.";
+        if (detail) return detail;
+        return `The server answered with an unexpected error (${status}). Please try again.`;
+    }
+
+    // A break started before a reload still applies (the server enforces it too)
+    try {
+        const saved = JSON.parse(localStorage.getItem(COOLDOWN_KEY) || "null");
+        if (saved && saved.until > Date.now()) startCooldown(Math.ceil((saved.until - Date.now()) / 1000), saved.why);
+    } catch (_) { /* nothing saved */ }
 
     // ---------- Input wiring ----------
     portal.addEventListener("click", (e) => {

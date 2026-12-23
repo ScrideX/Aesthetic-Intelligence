@@ -37,7 +37,7 @@ The site used NIMA on MobileNet (TensorFlow) until December 2026. It was replace
 3. **Calibration:** the panel average is ranked among the panel averages of 1,200 reference photos (`calibration.json`: 600 from AVA and 600 from the TAD66K test split). The rank *p* becomes the score `5 + 1.5 × z(p)`, where *z* is the standard normal quantile, clipped to 1 to 10. So 5.0 is the middle photo, 6.5 the top 16%, 8.0 the top 2% and 3.5 the bottom 16%. Raw panel averages bunch up between about 4 and 6.5, which made the old 5.0 cutoff feel arbitrary.
 4. **Verdict:** a score of 5.0 or more (the top half) is "accepted" (a keeper); the rest are "rejected".
 
-Images are never written to disk: they are scored in memory and discarded within the request. The page shows previews from the visitor's own browser.
+**Privacy:** the page shrinks each photo in the browser (short side 1,000 px, JPEG; photos already smaller than that, under 2 MB, go untouched) before uploading it, so the full-size original never leaves the device; files the browser can't decode are sent as they are. On the server, images are never written to disk (uploads are kept in memory, not spooled to temporary files): they are scored in memory on the server and discarded within the request. They are never sent to any other service or AI company, and never used to train anything; the model's weights are fixed. The page shows previews from the visitor's own browser. Error reports carry a file's name, size and type, never the image.
 
 ---
 
@@ -95,13 +95,21 @@ Environment variables, all optional:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MAX_FILES` | 10 | Images per request |
+| `MAX_FILES` | 50 | Images per request (scored 5 at a time to keep memory flat) |
 | `MAX_FILE_MB` | 10 | Size limit per image |
-| `COOLDOWN_SECONDS` | 15 | Seconds between requests from one visitor |
-| `MAX_IMAGES_PER_HOUR` | 100 | Images per visitor in any rolling hour |
-| `MAX_WAITING_BATCHES` | 6 | Requests allowed to queue behind the one being scored; beyond that the API returns 503 |
+| `COOLDOWN_SECONDS` | 900 | Break after a visitor's batch before their next one (15 minutes). Only scored images count: a batch with none scored starts no break |
+| `LARGE_BATCH` | 10 | Batches with more scored images than this get the extra break below |
+| `LARGE_BATCH_EXTRA_SECONDS` | 900 | Extra break after a large batch (so 30 minutes in all) |
+| `MAX_WAIT_SECONDS` | 90 | A new batch gets 503 "server is busy" when finishing it would take longer than this, counting images already queued and how busy the app's CPU core is (sampled every 2 s) |
+| `CPU_SOFT_CAP` | 0.9 | New batches also get "server is busy" when the whole server's CPU use is at this share or above, so it never runs flat out |
+| `MEMORY_SOFT_CAP` | 0.9 | ...or when the server's memory use is at this share or above |
+| `CPU_QUOTA` | 0.9 | The container's own CPU limit in cores (Docker `cpus`), used to estimate how long a batch takes |
 | `ACCEPT_THRESHOLD` | 5.0 | Score at which an image counts as accepted |
 | `TORCH_THREADS` | 1 | CPU threads for the model |
+| `MAX_MEGAPIXELS` | 60 | Largest image, in megapixels |
+| `MIN_SIDE` | 64 | Smallest short side, in pixels |
+| `MAX_ASPECT` | 10 | Longest allowed ratio of long side to short side |
+| `REPORT_URL`, `REPORT_TOKEN` | not set | Where errors on the server's side are sent, with a shared token (on iabnormal.com: the Egghead Discord bot's errors channel). Leave unset to only log them |
 
 ### API
 
@@ -112,11 +120,13 @@ Environment variables, all optional:
   - `percentile`: the share of reference photos it beats, 0 to 100;
   - `panel_mean` and `std_score`: the raw predicted panel average and spread;
   - `distribution`: 10 probabilities for votes 1 to 10;
-  - `error`.
+  - `error`: why the file wasn't scored, written for the visitor;
+  - `code`: the reason as a word: `too_big`, `too_many_pixels`, `too_small`, `bad_aspect`, `heic`, `avif`, `video`, `pdf`, `svg`, `unknown`, `damaged`, `empty` or `internal`;
+  - `ref`: for `internal` errors, a short code that also appears in the server log and the error report.
 
-  Returns 429 with `Retry-After` during the cooldown or when the hourly limit is reached, and 503 when the queue is full.
+  The header `X-Cooldown-Seconds` gives the break before this visitor's next batch. Returns 429 with `Retry-After` during the break or while the visitor's previous batch is still being scored, 503 with `Retry-After` when there's too much traffic, and 500 with `detail` and `ref` for an unexpected error. One unreadable file never fails the rest of the batch.
 - `GET /config`: the limits above, the consensus thresholds and the number of reference photos.
-- `GET /health`: `{"status": "ok", "model_loaded": true, "calibrated": true}`.
+- `GET /health`: `{"status": "ok", "model_loaded": true, "calibrated": true, "queued_images": 0, "server_cpu": 0.04, "server_memory": 0.21, "core_other_load": 0.02, "free_memory_mb": 9400}`. `server_cpu` and `server_memory` are shares of the whole server (the soft caps compare against them); `core_other_load` is the share of the app's core used by other processes.
 
 ---
 

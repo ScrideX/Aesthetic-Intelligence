@@ -218,6 +218,7 @@ kbd {
 
 .status { min-height: 1.6em; margin: 16px 0 0; text-align: center; color: var(--muted); font-size: 0.92rem; max-width: 520px; margin-left: auto; }
 .status.error { color: var(--bad); }
+.privacy-note { margin: 10px auto 0; max-width: 520px; text-align: center; color: var(--faint); font-size: 0.82rem; letter-spacing: 0.01em; }
 
 /* ---------- Results ---------- */
 .results { padding-top: 40px; scroll-margin-top: 90px; }

@@ -5,7 +5,7 @@
     <script>document.documentElement.classList.add("js")</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Aesthetic Intelligence · See your photos the way a trained eye does</title>
-    <meta name="description" content="Drop in your photos and get an instant aesthetic score from 1 to 10, predicted by a neural network trained on hundreds of thousands of photographer ratings. Free, private, nothing stored." />
+    <meta name="description" content="Drop in your photos and get an instant aesthetic score from 1 to 10, predicted by a neural network trained on hundreds of thousands of photographer ratings. Free and private: photos are never stored and never used to train AI." />
     <meta name="theme-color" content="#07070a" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Aesthetic Intelligence" />
@@ -72,11 +72,12 @@
                         <img class="aperture" src="static/assets/imgs/emblem-256.png" alt="" width="112" height="112" />
                         <span class="portal-title" id="portal-title">Drop images here</span>
                         <span class="portal-sub" id="portal-sub">or click to browse &middot; paste with <kbd>Ctrl</kbd>+<kbd>V</kbd></span>
-                        <span class="portal-meta" id="portal-meta">Up to 10 images &middot; 10 MB each &middot; JPEG, PNG, WebP, GIF</span>
+                        <span class="portal-meta" id="portal-meta">Up to 50 images &middot; 10 MB each &middot; then a 15-minute break (30 after more than 10)</span>
                     </span>
                 </label>
                 <input type="file" id="file-input" accept="image/*" multiple hidden />
                 <p class="status" id="status" role="status" aria-live="polite"></p>
+                <p class="privacy-note"><span aria-hidden="true">&#128274;</span> Your photos are never stored, never shared and never used to train AI.</p>
             </div>
         </section>
 
@@ -206,15 +207,48 @@
                 </details>
                 <details data-reveal>
                     <summary>Which files can I upload?</summary>
-                    <div class="answer"><p>Still images: JPEG, PNG, WebP, BMP, TIFF and GIF (the first frame is scored). Videos aren't supported. iPhone HEIC photos need converting to JPEG first. Most phones do this automatically when you share or export a photo.</p></div>
+                    <div class="answer"><p>Still images: JPEG, PNG, WebP, AVIF, BMP, TIFF and GIF (the first frame is scored). Videos, PDFs and SVGs aren't supported. iPhone HEIC photos work in Safari; in other browsers, export them as JPEG first (most phones do this automatically when you share a photo).</p></div>
+                </details>
+                <details data-reveal>
+                    <summary>Why wasn't my image scored?</summary>
+                    <div class="answer">
+                        <p>The card says exactly why. The usual reasons:</p>
+                        <ul>
+                            <li><strong>Too big:</strong> over <span data-cfg="max_file_mb">10</span> MB, or over 60 megapixels. Export a smaller JPEG.</li>
+                            <li><strong>Too small:</strong> under 64 pixels on the short side. There isn't enough to judge.</li>
+                            <li><strong>Too long and thin:</strong> wider or taller than 10:1. The model reads the centre square, so crop very long panoramas first.</li>
+                            <li><strong>Wrong format:</strong> HEIC, video, PDF or SVG files, or a file that isn't an image at all.</li>
+                            <li><strong>Damaged:</strong> a file that didn't finish downloading or saving.</li>
+                            <li><strong>Busy, or a break:</strong> the server is busy, or you're in the break between your batches. The page tells you how long to wait.</li>
+                        </ul>
+                        <p>If something fails on our side, the card shows a short reference code and we're notified automatically. Quote that code if you email us.</p>
+                    </div>
                 </details>
                 <details data-reveal>
                     <summary>Are there any limits?</summary>
-                    <div class="answer"><p>Up to <span data-cfg="max_files">10</span> images per batch, <span data-cfg="max_file_mb">10</span> MB each, one batch every <span data-cfg="cooldown_seconds">15</span> seconds, and <span data-cfg="max_images_per_hour">100</span> images an hour per visitor. The service runs on one shared processor, and the limits keep it fast and free for everyone.</p></div>
+                    <div class="answer">
+                        <p>Up to <span data-cfg="max_files">50</span> images per batch, <span data-cfg="max_file_mb">10</span> MB each. After each batch there's a break before your next one:</p>
+                        <ul>
+                            <li><strong><span data-cfg-min="cooldown_seconds">15</span> minutes</strong> after a batch of up to <span data-cfg="large_batch">10</span> images;</li>
+                            <li><strong><span data-cfg-sum>30</span> minutes</strong> after more than <span data-cfg="large_batch">10</span>.</li>
+                        </ul>
+                        <p>Only images that were actually scored count, so a batch that fails doesn't lock you out. The page shows a countdown, even if you reload it.</p>
+                        <p>Scoring takes about a second per photo. When the server is busy, you'll see a message saying so, with how long to wait. The limits keep it fast and free for everyone.</p>
+                    </div>
                 </details>
                 <details data-reveal>
-                    <summary>Are my images stored or shared?</summary>
-                    <div class="answer"><p>No. Your images are read into memory, scored and thrown away within the same request. They are never written to disk, kept or used for training. The previews you see come from your own browser, not from the server.</p></div>
+                    <summary>Are my photos stored, shared or used to train AI?</summary>
+                    <div class="answer">
+                        <p><strong>No, never.</strong> We know a lot of people worry about AI companies collecting their pictures, so here is exactly what happens:</p>
+                        <ul>
+                            <li><strong>Shrunk on your device first.</strong> Your browser makes a smaller copy (about 1,000 pixels on its short side) and only that copy is sent, so your full-size original stays on your device. Only a file your browser can't open is sent as it is, and it's treated just the same.</li>
+                            <li><strong>Scored on our own server.</strong> That copy is read into memory, scored in about a second and thrown away in the same request. It's never written to disk and never kept.</li>
+                            <li><strong>Not sent to any AI company.</strong> No OpenAI, Google, Meta or anyone else ever receives your photos. The model runs entirely on our server.</li>
+                            <li><strong>Not used for training, now or later.</strong> The model was trained years ago on AVA, a public dataset of photography-contest photos. It doesn't learn from what you upload, and we keep nothing that could be used to train anything.</li>
+                            <li><strong>Previews stay in your browser.</strong> The thumbnails on the page come from your own device, not from us.</li>
+                        </ul>
+                        <p>If something breaks on our side, we log the file's name, size and type to fix the bug, never the image itself.</p>
+                    </div>
                 </details>
                 <details data-reveal>
                     <summary>Can I use it on my phone?</summary>
@@ -232,7 +266,7 @@
         <img class="footer-emblem" src="static/assets/imgs/emblem-256.png" alt="" width="64" height="64" loading="lazy" />
         <div class="footer-brand">Aesthetic <em>Intelligence</em></div>
         <p>Questions or feedback? <a href="mailto:whois@iabnormal.com">whois@iabnormal.com</a></p>
-        <p class="footer-fine">NIMA &middot; InceptionResNetV2 &middot; trained on AVA &middot; ranked against real ratings &middot; images are never stored</p>
+        <p class="footer-fine">NIMA &middot; InceptionResNetV2 &middot; trained on AVA &middot; ranked against real ratings &middot; photos never stored or used to train AI</p>
     </footer>
 
     <!-- Lightbox -->
